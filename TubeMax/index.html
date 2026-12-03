@@ -2316,6 +2316,144 @@ function openProductDetail(product){
 }
 window.loadShopContent=loadShopContent;
 
+
+
+
+/* ============================================================
+   STORAGE RESET PROMPT — single standalone function
+   • promptStorageReset('auto')  → on load: shows ONLY if stale cache detected
+   • promptStorageReset()        → always shows (wire to a button / menu row)
+   Clears cached feeds + ad images + page state, KEEPS favourites,
+   watch history and settings, then reloads. No dependencies.
+   ============================================================ */
+function promptStorageReset(mode) {
+  var MODAL_ID = 'storageResetModal';
+  var STYLE_ID = 'storageResetStyle';
+  var CACHE_VERSION = '2';
+
+  if (!document.body) {
+    document.addEventListener('DOMContentLoaded', function () { promptStorageReset(mode); });
+    return;
+  }
+
+  /* Detect the exact bug you hit: cached items saved without snippet/thumbnails */
+  function isStale() {
+    try {
+      if (localStorage.getItem('cacheVersion') === CACHE_VERSION) return false;
+      var raw = localStorage.getItem('cachedTrailerResults');
+      if (!raw) return false;
+      var entry = JSON.parse(raw);
+      var list = (entry && entry.data) ? entry.data : entry;
+      if (!list || !list.length) return false;
+      var first = list[0];
+      return !(first && first.snippet && first.snippet.thumbnails);
+    } catch (e) { return true; }
+  }
+
+  if (mode === 'auto') {
+    try { if (sessionStorage.getItem('storageResetDismissed') === '1') return; } catch (e) {}
+    if (!isStale()) return;
+  }
+
+  var existing = document.getElementById(MODAL_ID);
+  if (existing) {
+    existing.style.display = 'flex';
+    requestAnimationFrame(function () { existing.classList.add('sr-open'); });
+    return;
+  }
+
+  if (!document.getElementById(STYLE_ID)) {
+    var st = document.createElement('style');
+    st.id = STYLE_ID;
+    st.textContent =
+      '#storageResetModal{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.72);' +
+      '-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:1000012;display:flex;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;opacity:0;transition:opacity .25s ease}' +
+      '#storageResetModal.sr-open{opacity:1}' +
+      '#storageResetModal .sr-card{background:linear-gradient(145deg,#1a1a22,#2a2a32);border:1px solid #d81b60;border-radius:18px;' +
+      'max-width:380px;width:100%;padding:26px 22px 22px;position:relative;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 30px rgba(216,27,96,.25);' +
+      'font-family:"Poppins",sans-serif;text-align:center;transform:scale(.92) translateY(14px);transition:transform .3s cubic-bezier(.175,.885,.32,1.275)}' +
+      '#storageResetModal.sr-open .sr-card{transform:scale(1) translateY(0)}' +
+      '#storageResetModal .sr-icon{width:56px;height:56px;margin:0 auto 14px;border-radius:50%;background:linear-gradient(135deg,#d81b60,#ff4081);' +
+      'display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(216,27,96,.45)}' +
+      '#storageResetModal .sr-icon svg{width:26px;height:26px;stroke:#fff}' +
+      '#storageResetModal h3{margin:0 0 8px;font-size:18px;font-weight:700;color:#f0f0f0}' +
+      '#storageResetModal .sr-body{margin:0 0 14px;font-size:13.5px;line-height:1.6;color:#b0b0b0}' +
+      '#storageResetModal .sr-keep{background:rgba(216,27,96,.08);border:1px solid rgba(216,27,96,.25);border-radius:10px;' +
+      'padding:10px 12px;margin:0 0 18px;font-size:12px;line-height:1.5;color:#b0b0b0;text-align:left;display:flex;align-items:flex-start}' +
+      '#storageResetModal .sr-keep svg{width:16px;height:16px;stroke:#d81b60;flex-shrink:0;margin:2px 8px 0 0}' +
+      '#storageResetModal .sr-keep strong{color:#f0f0f0}' +
+      '#storageResetModal .sr-actions{display:flex;gap:10px}' +
+      '#storageResetModal .sr-btn{flex:1;padding:13px 10px;border-radius:12px;font-size:13.5px;font-weight:600;cursor:pointer;' +
+      'font-family:"Poppins",sans-serif;transition:transform .15s ease,opacity .15s ease;border:none}' +
+      '#storageResetModal .sr-btn:active{transform:scale(.97)}' +
+      '#storageResetModal .sr-btn.primary{background:linear-gradient(135deg,#d81b60,#ff4081);color:#fff;box-shadow:0 4px 15px rgba(216,27,96,.4)}' +
+      '#storageResetModal .sr-btn.primary:disabled{opacity:.6;cursor:default}' +
+      '#storageResetModal .sr-btn.ghost{background:transparent;border:1px solid #d81b60;color:#d81b60}' +
+      '#storageResetModal .sr-x{position:absolute;top:10px;right:12px;background:none;border:none;color:#b0b0b0;font-size:22px;cursor:pointer;line-height:1;padding:4px}';
+    document.head.appendChild(st);
+  }
+
+  var wrap = document.createElement('div');
+  wrap.id = MODAL_ID;
+  wrap.innerHTML =
+    '<div class="sr-card">' +
+      '<button class="sr-x" id="srCloseBtn" aria-label="Close">&times;</button>' +
+      '<div class="sr-icon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg></div>' +
+      '<h3>Not seeing videos or thumbnails?</h3>' +
+      '<p class="sr-body">Your app may be holding on to outdated cached data. Clearing the app storage refreshes trailers, movies and posters with the latest versions.</p>' +
+      '<div class="sr-keep"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>' +
+        '<div><strong>Your data is safe.</strong> Favourites, watch history and settings are kept — only temporary cache is removed.</div></div>' +
+      '<div class="sr-actions">' +
+        '<button class="sr-btn ghost" id="srLaterBtn">Not now</button>' +
+        '<button class="sr-btn primary" id="srClearBtn">Clear storage &amp; refresh</button>' +
+      '</div>' +
+    '</div>';
+  document.body.appendChild(wrap);
+
+  function close() {
+    wrap.classList.remove('sr-open');
+    setTimeout(function () { wrap.style.display = 'none'; }, 250);
+    try { sessionStorage.setItem('storageResetDismissed', '1'); } catch (e) {}
+  }
+
+  function clearAndReload() {
+    var btn = wrap.querySelector('#srClearBtn');
+    btn.disabled = true;
+    btn.textContent = 'Clearing…';
+    console.log('🧹 Storage reset: clearing stale cache…');
+    try {
+      var keys = Object.keys(localStorage);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (/^(cached|adImage|preload-)/.test(k) || k === 'savedPageState' || k === 'lastSearch') {
+          localStorage.removeItem(k);
+          console.log('removed', k);
+        }
+      }
+      localStorage.setItem('cacheVersion', CACHE_VERSION);
+      var skeys = Object.keys(sessionStorage);
+      for (var j = 0; j < skeys; j++) {
+        if (/_scrollY$/.test(skeys[j])) sessionStorage.removeItem(skeys[j]);
+      }
+    } catch (e) { console.warn('Storage reset error:', e); }
+    setTimeout(function () { location.reload(); }, 350);
+  }
+
+  wrap.addEventListener('click', function (e) { if (e.target === wrap) close(); });
+  wrap.querySelector('#srCloseBtn').addEventListener('click', close);
+  wrap.querySelector('#srLaterBtn').addEventListener('click', close);
+  wrap.querySelector('#srClearBtn').addEventListener('click', clearAndReload);
+  document.addEventListener('keydown', function esc(e) {
+    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); }
+  });
+
+  wrap.style.display = 'flex';
+  requestAnimationFrame(function () { wrap.classList.add('sr-open'); });
+}
+
+
 /* ================= AI summary ================= */
 var aiToken=0, pulseIntervalId=null, pulseHideTimer=null, typewriterTimeout=null;
 function setAiButtonDisplay(enabled){
@@ -2468,6 +2606,8 @@ function boot(){
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',boot);
 else boot();
 </script>
+
+
 
 <script type="text/javascript">
 var sc_project=13118904;
