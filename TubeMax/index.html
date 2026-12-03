@@ -1,228 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<script>
-(function () {
-  'use strict';
 
-  // ============ CONFIG ============
-  var CONFIG = {
-    maxWaitMs: 12000,
-    postGestureDelayMs: 800,
-
-    // ❌ MONETAG — commented out (multi-ads: popunder, banner, popups, in-page push)
-    // monetag: { src: 'https://quge5.com/88/tag.min.js', zone: '283720' },
-
-    // ✅ MONIDIAD
-    monidiad: {
-      dynamic: { src: 'https://ss.mrmnd.com/dynamic.js', id: '56ea8c1f-d3c3-443c-bc4a-68ee5e41c4f8' },
-      banner:  { src: 'https://ss.mrmnd.com/banner.js' }
-    }
-  };
-
-  var ALLOWLIST = [
-    'https://winnerlite.github.io'
-  ];
-
-  var adsLoaded = false;
-
-  function isAllowed(url) {
-    for (var i = 0; i < ALLOWLIST.length; i++) {
-      if (url.indexOf(ALLOWLIST[i]) === 0) return true;
-    }
-    return false;
-  }
-
-  function isHttp(url) {
-    return typeof url === 'string' && /^https?:\/\//i.test(url);
-  }
-
-  // ============ INTENT PARSER ============
-  // Pulls the real https URL out of an Android intent:// URL.
-  // Harmless if never used; helpful if Monidiad ever fires one.
-  function parseIntentUrl(intentUrl) {
-    if (typeof intentUrl !== 'string') return null;
-    if (intentUrl.indexOf('intent:') !== 0) return null;
-
-    var fb = intentUrl.match(/[?&]browser_fallback_url=([^&#]+)/);
-    if (fb) { try { return decodeURIComponent(fb[1]); } catch (e) {} }
-
-    var fb2 = intentUrl.match(/S\.browser_fallback_url=([^;]+)/);
-    if (fb2) { try { return decodeURIComponent(fb2[1]); } catch (e) {} }
-
-    var schemeMatch = intentUrl.match(/scheme=([a-zA-Z][a-zA-Z0-9+.\-]*)/);
-    var scheme = schemeMatch ? schemeMatch[1] : 'https';
-    var body = intentUrl.slice('intent://'.length);
-    var h = body.indexOf('#Intent;');
-    if (h >= 0) body = body.slice(0, h);
-    return scheme + '://' + body;
-  }
-
-  // ============ ROUTER ============
-  function routeToInApp(url) {
-    if (!url) return;
-
-    // If it's an intent:// URL, extract the inner https URL
-    var realUrl = parseIntentUrl(url);
-    if (realUrl) {
-      if (window.__adDebug) window.__adDebug('INTENT → ' + realUrl, '#ff0');
-      url = realUrl;
-    }
-
-    if (window.__adDebug) window.__adDebug('ROUTE: ' + url);
-
-    try {
-      if (window.AndroidInterface && typeof window.AndroidInterface.openAdbrowser === 'function') {
-        window.AndroidInterface.openAdbrowser(url);
-        return;
-      }
-      window.location.href = 'tt-ad://open?link=' + encodeURIComponent(url);
-    } catch (e) {
-      console.error('[AdController] route failed:', e);
-    }
-  }
-
-  // ============ INTERCEPTOR 1: window.open ============
-  var _nativeOpen = window.open;
-  window.open = function (url, name, features) {
-    if (typeof url === 'string') {
-      var parsed = parseIntentUrl(url);
-      if (parsed && isHttp(parsed) && !isAllowed(parsed)) {
-        routeToInApp(parsed);
-        return fakeWindow(parsed);
-      }
-    }
-    if (isHttp(url) && !isAllowed(url)) {
-      routeToInApp(url);
-      return fakeWindow(url);
-    }
-    if (isHttp(url)) {
-      return _nativeOpen ? _nativeOpen.apply(this, arguments) : null;
-    }
-    return fakeWindow(url || 'about:blank');
-  };
-
-  function fakeWindow(initialUrl) {
-    var _url = initialUrl || 'about:blank';
-    var loc = {
-      get href() { return _url; },
-      set href(v) {
-        var p = parseIntentUrl(v);
-        routeToInApp(p || v);
-        _url = p || v;
-      },
-      replace: function (v) {
-        var p = parseIntentUrl(v);
-        routeToInApp(p || v);
-        _url = p || v;
-      },
-      assign: function (v) {
-        var p = parseIntentUrl(v);
-        routeToInApp(p || v);
-        _url = p || v;
-      },
-      toString: function () { return _url; }
-    };
-    return {
-      get location() { return loc; },
-      set location(v) {
-        var u = typeof v === 'string' ? v : (v && v.href) || '';
-        var p = parseIntentUrl(u);
-        routeToInApp(p || u);
-        _url = p || u;
-      },
-      close: function () {},
-      focus: function () {},
-      blur:  function () {},
-      closed: false,
-      opener: null,
-      document: { write: function(){}, writeln: function(){}, close: function(){} }
-    };
-  }
-
-  // ============ INTERCEPTOR 2: click on target="_blank" anchors ============
-  document.addEventListener('click', function (e) {
-    var a = e.target && e.target.closest ? e.target.closest('a') : null;
-    if (!a) return;
-    var href = a.getAttribute('href') || '';
-    if (!isHttp(href) && href.indexOf('intent://') !== 0) return;
-    if (isAllowed(href)) return;
-
-    var target = a.getAttribute('target');
-    if (target === '_blank' || target === '_new' || a.dataset.adRoute === 'true') {
-      e.preventDefault();
-      e.stopPropagation();
-      routeToInApp(href);
-    }
-  }, true);
-
-  // ============ INTERCEPTOR 3: middle-click ============
-  document.addEventListener('auxclick', function (e) {
-    if (e.button !== 1) return;
-    var a = e.target && e.target.closest ? e.target.closest('a') : null;
-    if (!a) return;
-    var href = a.getAttribute('href') || '';
-    if ((isHttp(href) || href.indexOf('intent://') === 0) && !isAllowed(href)) {
-      e.preventDefault();
-      e.stopPropagation();
-      routeToInApp(href);
-    }
-  }, true);
-
-  // ============ AD LOADER ============
-  function injectScript(opts) {
-    if (window.__adDebug) window.__adDebug('INJECT: ' + opts.src);
-    var s = document.createElement('script');
-    s.src = opts.src;
-    s.async = true;
-    if (opts.zone) s.setAttribute('data-zone', opts.zone);
-    if (opts.id)   s.setAttribute('data-mnddynid', opts.id);
-    if (opts.src.indexOf('quge5.com') !== -1) s.setAttribute('data-cfasync', 'false');
-    s.onerror = function () {
-      if (window.__adDebug) window.__adDebug('FAIL: ' + opts.src, '#f66');
-      console.warn('[AdController] failed to load', opts.src);
-    };
-    s.onload = function () {
-      if (window.__adDebug) window.__adDebug('OK: ' + opts.src, '#0f0');
-    };
-    document.head.appendChild(s);
-  }
-
-  function loadAds() {
-    if (adsLoaded) return;
-    adsLoaded = true;
-    if (window.__adDebug) window.__adDebug('LOAD ADS FIRED', '#ff0');
-
-    // ❌ Monetag — commented out
-    // injectScript(CONFIG.monetag);
-
-    // ✅ Monidiad
-    injectScript(CONFIG.monidiad.dynamic);
-    injectScript(CONFIG.monidiad.banner);
-  }
-
-  // ============ TRIGGERS ============
-  function gestureHandler(e) {
-    if (window.__adDebug) window.__adDebug('GESTURE: ' + e.type);
-    document.removeEventListener('click',      gestureHandler, true);
-    document.removeEventListener('touchstart', gestureHandler, true);
-    document.removeEventListener('scroll',     gestureHandler, true);
-    setTimeout(loadAds, CONFIG.postGestureDelayMs);
-  }
-  document.addEventListener('click',      gestureHandler, true);
-  document.addEventListener('touchstart', gestureHandler, true);
-  document.addEventListener('scroll',     gestureHandler, true);
-
-  setTimeout(function () { if (!adsLoaded) loadAds(); }, CONFIG.maxWaitMs);
-
-  // ============ PUBLIC API ============
-  window.AdController = {
-    load: loadAds,
-    route: routeToInApp,
-    isLoaded: function () { return adsLoaded; }
-  };
-})();
-</script>
 
 
  <!-- clarity -->
@@ -240,12 +19,12 @@
     <title>Movie & Trailer App</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;800&display=swap" rel="stylesheet">
-	
-	
-	   
-    
-	
-	
+
+
+
+
+
+
     <style>
        :root {
     --primary: #d81b60;
@@ -5623,7 +5402,7 @@ body.light-mode .clear-btn:hover {
             </div>
             <div id="trailerSection">
                 <h2 class="section-title">Top Trailers</h2>
-                
+
                 <div class="results-container" id="trailerResults"></div>
             </div>
 
@@ -5741,8 +5520,8 @@ body.light-mode .clear-btn:hover {
             </div>
         </div>
 
-      
-        
+
+
         <!-- Related Videos Section -->
         <div class="related-videos">
             <h2 class="related-title">Related Videos</h2>
@@ -5806,6 +5585,22 @@ body.light-mode .clear-btn:hover {
         <span class="slider"></span>
     </label>
 </div>
+
+
+
+<!-- Hide Video Player Toggle -->
+<div class="settings-card">
+    <div class="card-content">
+        <h3>Hide Auto-Play Video</h3>
+        <p>Disable the trailer video on the home screen</p>
+    </div>
+    <label class="toggle-switch">
+        <input type="checkbox" id="hideVideoToggle">
+        <span class="slider"></span>
+    </label>
+</div>
+
+
 
     <div class="settings-card">
   <div class="card-content">
@@ -5957,7 +5752,7 @@ body.light-mode .clear-btn:hover {
 
 <div id="shopPage" class="page">
     <div class="section" style="padding: 20px;">
-        
+
         <p style="color: var(--text-secondary); text-align: center; margin: 20px 0;">
             Welcome to shop: Browse through premuim digital content, selected just for you!
         </p>
@@ -6515,6 +6310,9 @@ function showPage(pageId) {
         applyImagesOffSetting();
     }
 
+
+
+
     // 4. Hide search bar on pages that don't need it (including Shop)
     const searchBar = document.querySelector('.search-container');
     if (pageId === 'mePage' || pageId === 'shortsPage' || pageId === 'downloadsPage' || pageId === 'shopPage') {
@@ -6608,7 +6406,7 @@ function loadShopContent() {
     `;
 
     fetchShopProducts();
-    
+
 }
 
 // ============================================
@@ -6619,13 +6417,13 @@ async function fetchShopProducts() {
     try {
         const freshUrl = SHOP_JSON_URL + '?t=' + Date.now();
         const response = await fetch(freshUrl);
-        
+
         if (!response.ok) {
             throw new Error(`GitHub response: ${response.status}`);
         }
 
         const data = await response.json();
-        
+
         if (data && data.products && data.products.length > 0) {
             saveToCache('cachedShopProducts', data.products);
             renderProducts(data.products);
@@ -6648,8 +6446,8 @@ function renderProducts(products) {
 
     grid.innerHTML = products.map(p => `
         <div class="shop-item" style="background: var(--card-bg); border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.2); transition: transform 0.3s;">
-            <img src="${p.image || 'https://via.placeholder.com/300x400/1a1a2e/white?text=No+Image'}" 
-                 style="width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block;" 
+            <img src="${p.image || 'https://via.placeholder.com/300x400/1a1a2e/white?text=No+Image'}"
+                 style="width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block;"
                  loading="lazy"
                  onerror="this.src='https://via.placeholder.com/300x400/1a1a2e/white?text=No+Image'">
             <div style="padding: 12px;">
@@ -6657,14 +6455,14 @@ function renderProducts(products) {
                 <h4 style="font-size: 14px; margin: 4px 0 4px 0; color: var(--text);">${p.name}</h4>
                 <p style="font-size: 14px; color: var(--primary); font-weight: 600;">${p.price}</p>
                 <button onclick="openProductDetail(${p.id})" style="
-                    width: 100%; 
-                    padding: 10px; 
-                    background: var(--primary); 
-                    color: white; 
-                    border: none; 
-                    border-radius: 8px; 
-                    cursor: pointer; 
-                    font-size: 13px; 
+                    width: 100%;
+                    padding: 10px;
+                    background: var(--primary);
+                    color: white;
+                    border: none;
+                    border-radius: 8px;
+                    cursor: pointer;
+                    font-size: 13px;
                     font-weight: 600;
                     transition: all 0.3s;
                 " onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
@@ -6700,7 +6498,7 @@ function renderError(message) {
 
 function openProductDetail(productId) {
     console.log('🛍️ Opening product:', productId);
-    
+
     try {
         const cachedData = loadFromCache('cachedShopProducts');
         if (!cachedData) {
@@ -6723,25 +6521,25 @@ function openProductDetail(productId) {
             img.offsetHeight;
             img.style.animation = 'fadeInImage 0.5s ease forwards';
             img.style.animationDelay = '0.15s';
-            
+
             img.src = product.image || 'https://via.placeholder.com/600x800/1a1a2e/white?text=No+Image';
             img.onerror = function() {
                 this.src = 'https://via.placeholder.com/600x800/1a1a2e/white?text=No+Image';
             };
         }
-        
+
         const category = document.getElementById('modalProductCategory');
         if (category) category.textContent = product.category || '';
-        
+
         const name = document.getElementById('modalProductName');
         if (name) name.textContent = product.name;
-        
+
         const price = document.getElementById('modalProductPrice');
         if (price) price.textContent = product.price;
-        
+
         const description = document.getElementById('modalProductDescription');
         if (description) description.textContent = product.description || 'No description available.';
-        
+
         // ✅ Use button_text from JSON, fallback to "Buy Now 🛒"
         const buttonText = product.button_text || 'Buy Now 🛒';
         const buyBtn = document.getElementById('modalBuyBtn');
@@ -6758,14 +6556,14 @@ function openProductDetail(productId) {
         if (modal) {
             modal.style.display = 'flex';
             modal.style.opacity = '0';
-            
+
             const content = modal.querySelector('.modal-content');
             if (content) {
                 content.style.animation = 'none';
                 content.offsetHeight;
                 content.style.animation = 'fadeInModal 0.4s ease forwards';
             }
-            
+
             setTimeout(function() {
                 modal.style.opacity = '1';
             }, 50);
@@ -6786,13 +6584,13 @@ function openProductDetail(productId) {
 function closeProductModal() {
     const modal = document.getElementById('productModal');
     if (!modal) return;
-    
+
     modal.style.opacity = '0';
     const content = modal.querySelector('.modal-content');
     if (content) {
         content.style.transform = 'scale(0.95)';
     }
-    
+
     setTimeout(function() {
         modal.style.display = 'none';
     }, 300);
@@ -6840,7 +6638,7 @@ function generateCarouselSkeleton() {
             <div class="skeleton-thumbnail"></div>
         </div>
     `).join('');
-    
+
     return `
         <div class="carousel-container">
             <div class="carousel-track" style="transform: translateX(0px)">
@@ -7667,7 +7465,7 @@ document.getElementById('closeAboutBtn')?.addEventListener('click', hideAboutMod
     const notificationModal = document.getElementById('notificationModal');
     const aboutModal = document.getElementById('aboutModal');
     const clearHistoryModal = document.getElementById('clearHistoryModal');
-    
+
     if (authModal && event.target === authModal) {
         closeAuthModal();
     }
@@ -11248,6 +11046,45 @@ document.getElementById('profileCard').onclick = function() {
 
 
 
+// --- Hide Video Player Toggle Initialization ---
+const hideVideoToggle = document.getElementById('hideVideoToggle');
+if (hideVideoToggle) {
+    // 1. Load saved preference (default: video visible → toggle = false)
+    const isHidden = localStorage.getItem('hideVideoPlayer') === 'true';
+    hideVideoToggle.checked = isHidden;
+
+    // 2. Function to apply the hiding/showing
+    function applyHideVideoSetting() {
+        const isHidden = localStorage.getItem('hideVideoPlayer') === 'true';
+        const videoWrapper = document.querySelector('.video-ad-wrapper');
+
+        if (videoWrapper) {
+            // If hidden, set display to none. If not, clear the inline style to revert to CSS default.
+            videoWrapper.style.display = isHidden ? 'none' : '';
+        }
+    }
+
+    // 3. Apply immediately on page load
+    applyHideVideoSetting();
+
+    // 4. Listen for toggle changes
+    hideVideoToggle.addEventListener('change', function () {
+        const isEnabled = this.checked;
+        localStorage.setItem('hideVideoPlayer', isEnabled);
+        showToast(`Auto-Play Video ${isEnabled ? 'Hidden' : 'Shown'}`);
+
+        // Apply immediately
+        applyHideVideoSetting();
+    });
+}
+
+
+
+// --- Images Off Toggle Initialization ---
+const imagesToggle = document.getElementById('imagesOffToggle');
+
+
+
 // --- Images Off Toggle Initialization ---
 const imagesToggle = document.getElementById('imagesOffToggle');
 if (imagesToggle) {
@@ -11707,10 +11544,10 @@ function showShopWelcome() {
     if (hasSeenShopWelcome === 'true') {
         return;
     }
-    
+
     const modal = document.getElementById('shopWelcomeModal');
     if (!modal) return;
-    
+
     // Show modal with animation
     modal.style.display = 'flex';
     modal.style.opacity = '0';
@@ -11718,7 +11555,7 @@ function showShopWelcome() {
     if (content) {
         content.style.transform = 'scale(0.92) translateY(10px)';
     }
-    
+
     setTimeout(() => {
         modal.style.opacity = '1';
         if (content) {
@@ -11730,16 +11567,16 @@ function showShopWelcome() {
 function closeShopWelcome() {
     const modal = document.getElementById('shopWelcomeModal');
     if (!modal) return;
-    
+
     modal.style.opacity = '0';
     const content = modal.querySelector('.modal-content');
     if (content) {
         content.style.transform = 'scale(0.92) translateY(10px)';
     }
-    
+
     // Mark as seen
     localStorage.setItem('hasSeenShopWelcome', 'true');
-    
+
     setTimeout(() => {
         modal.style.display = 'none';
     }, 300);
@@ -11823,19 +11660,19 @@ function checkShopWelcome() {
         <!-- Product Details -->
         <div style="padding: 20px;">
             <span id="modalProductCategory" style="font-size: 11px; color: var(--primary); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;"></span>
-            
+
             <h2 id="modalProductName" style="font-size: 22px; margin: 8px 0 4px 0; color: var(--text);"></h2>
-            
+
             <p id="modalProductPrice" style="font-size: 20px; color: var(--primary); font-weight: 700; margin: 8px 0 16px 0;"></p>
-            
+
             <p id="modalProductDescription" style="font-size: 14px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 16px;"></p>
 
             <!-- ✅ TRUST / SAFETY MESSAGE -->
             <div style="
-                background: rgba(216, 27, 96, 0.08); 
-                border: 1px solid rgba(216, 27, 96, 0.2); 
-                border-radius: 10px; 
-                padding: 12px 14px; 
+                background: rgba(216, 27, 96, 0.08);
+                border: 1px solid rgba(216, 27, 96, 0.2);
+                border-radius: 10px;
+                padding: 12px 14px;
                 margin-bottom: 18px;
                 display: flex;
                 align-items: flex-start;
@@ -11853,14 +11690,14 @@ function checkShopWelcome() {
 
             <!-- Buy Now Button -->
             <button id="modalBuyBtn" style="
-                width: 100%; 
-                padding: 14px; 
-                background: var(--primary); 
-                color: white; 
-                border: none; 
-                border-radius: 12px; 
-                cursor: pointer; 
-                font-size: 16px; 
+                width: 100%;
+                padding: 14px;
+                background: var(--primary);
+                color: white;
+                border: none;
+                border-radius: 12px;
+                cursor: pointer;
+                font-size: 16px;
                 font-weight: 700;
                 transition: all 0.3s;
                 box-shadow: 0 4px 15px var(--glow);
@@ -12119,12 +11956,12 @@ function checkShopWelcome() {
     <title>Movie & Trailer App</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;800&display=swap" rel="stylesheet">
-	
-	
-	   
-    
-	
-	
+
+
+
+
+
+
     <style>
        :root {
     --primary: #d81b60;
@@ -17502,7 +17339,7 @@ body.light-mode .clear-btn:hover {
             </div>
             <div id="trailerSection">
                 <h2 class="section-title">Top Trailers</h2>
-                
+
                 <div class="results-container" id="trailerResults"></div>
             </div>
 
@@ -17620,8 +17457,8 @@ body.light-mode .clear-btn:hover {
             </div>
         </div>
 
-      
-        
+
+
         <!-- Related Videos Section -->
         <div class="related-videos">
             <h2 class="related-title">Related Videos</h2>
@@ -17685,6 +17522,32 @@ body.light-mode .clear-btn:hover {
         <span class="slider"></span>
     </label>
 </div>
+
+
+<!-- Hide Video Player Toggle -->
+<div class="settings-card">
+    <div class="card-content">
+        <h3>Hide Auto-Play Video</h3>
+        <p>Disable the trailer video on the home screen</p>
+    </div>
+    <label class="toggle-switch">
+        <input type="checkbox" id="hideVideoToggle">
+        <span class="slider"></span>
+    </label>
+</div>
+
+<div class="settings-card">
+    <div class="card-content">
+        <h3>Images Off</h3>
+        <p>Disable images to save data or improve performance</p>
+    </div>
+    <label class="toggle-switch">
+        <input type="checkbox" id="imagesOffToggle">
+        <span class="slider"></span>
+    </label>
+</div>
+
+
 
     <div class="settings-card">
   <div class="card-content">
@@ -17836,7 +17699,7 @@ body.light-mode .clear-btn:hover {
 
 <div id="shopPage" class="page">
     <div class="section" style="padding: 20px;">
-        
+
         <p style="color: var(--text-secondary); text-align: center; margin: 20px 0;">
             Welcome to shop: Browse through premuim digital content, selected just for you!
         </p>
@@ -18487,7 +18350,7 @@ function loadShopContent() {
     `;
 
     fetchShopProducts();
-    
+
 }
 
 // ============================================
@@ -18498,13 +18361,13 @@ async function fetchShopProducts() {
     try {
         const freshUrl = SHOP_JSON_URL + '?t=' + Date.now();
         const response = await fetch(freshUrl);
-        
+
         if (!response.ok) {
             throw new Error(`GitHub response: ${response.status}`);
         }
 
         const data = await response.json();
-        
+
         if (data && data.products && data.products.length > 0) {
             saveToCache('cachedShopProducts', data.products);
             renderProducts(data.products);
@@ -18527,8 +18390,8 @@ function renderProducts(products) {
 
     grid.innerHTML = products.map(p => `
         <div class="shop-item" style="background: var(--card-bg); border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.2); transition: transform 0.3s;">
-            <img src="${p.image || 'https://via.placeholder.com/300x400/1a1a2e/white?text=No+Image'}" 
-                 style="width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block;" 
+            <img src="${p.image || 'https://via.placeholder.com/300x400/1a1a2e/white?text=No+Image'}"
+                 style="width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block;"
                  loading="lazy"
                  onerror="this.src='https://via.placeholder.com/300x400/1a1a2e/white?text=No+Image'">
             <div style="padding: 12px;">
@@ -18536,14 +18399,14 @@ function renderProducts(products) {
                 <h4 style="font-size: 14px; margin: 4px 0 4px 0; color: var(--text);">${p.name}</h4>
                 <p style="font-size: 14px; color: var(--primary); font-weight: 600;">${p.price}</p>
                 <button onclick="openProductDetail(${p.id})" style="
-                    width: 100%; 
-                    padding: 10px; 
-                    background: var(--primary); 
-                    color: white; 
-                    border: none; 
-                    border-radius: 8px; 
-                    cursor: pointer; 
-                    font-size: 13px; 
+                    width: 100%;
+                    padding: 10px;
+                    background: var(--primary);
+                    color: white;
+                    border: none;
+                    border-radius: 8px;
+                    cursor: pointer;
+                    font-size: 13px;
                     font-weight: 600;
                     transition: all 0.3s;
                 " onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
@@ -18579,7 +18442,7 @@ function renderError(message) {
 
 function openProductDetail(productId) {
     console.log('🛍️ Opening product:', productId);
-    
+
     try {
         const cachedData = loadFromCache('cachedShopProducts');
         if (!cachedData) {
@@ -18602,25 +18465,25 @@ function openProductDetail(productId) {
             img.offsetHeight;
             img.style.animation = 'fadeInImage 0.5s ease forwards';
             img.style.animationDelay = '0.15s';
-            
+
             img.src = product.image || 'https://via.placeholder.com/600x800/1a1a2e/white?text=No+Image';
             img.onerror = function() {
                 this.src = 'https://via.placeholder.com/600x800/1a1a2e/white?text=No+Image';
             };
         }
-        
+
         const category = document.getElementById('modalProductCategory');
         if (category) category.textContent = product.category || '';
-        
+
         const name = document.getElementById('modalProductName');
         if (name) name.textContent = product.name;
-        
+
         const price = document.getElementById('modalProductPrice');
         if (price) price.textContent = product.price;
-        
+
         const description = document.getElementById('modalProductDescription');
         if (description) description.textContent = product.description || 'No description available.';
-        
+
         // ✅ Use button_text from JSON, fallback to "Buy Now 🛒"
         const buttonText = product.button_text || 'Buy Now 🛒';
         const buyBtn = document.getElementById('modalBuyBtn');
@@ -18637,14 +18500,14 @@ function openProductDetail(productId) {
         if (modal) {
             modal.style.display = 'flex';
             modal.style.opacity = '0';
-            
+
             const content = modal.querySelector('.modal-content');
             if (content) {
                 content.style.animation = 'none';
                 content.offsetHeight;
                 content.style.animation = 'fadeInModal 0.4s ease forwards';
             }
-            
+
             setTimeout(function() {
                 modal.style.opacity = '1';
             }, 50);
@@ -18665,13 +18528,13 @@ function openProductDetail(productId) {
 function closeProductModal() {
     const modal = document.getElementById('productModal');
     if (!modal) return;
-    
+
     modal.style.opacity = '0';
     const content = modal.querySelector('.modal-content');
     if (content) {
         content.style.transform = 'scale(0.95)';
     }
-    
+
     setTimeout(function() {
         modal.style.display = 'none';
     }, 300);
@@ -18719,7 +18582,7 @@ function generateCarouselSkeleton() {
             <div class="skeleton-thumbnail"></div>
         </div>
     `).join('');
-    
+
     return `
         <div class="carousel-container">
             <div class="carousel-track" style="transform: translateX(0px)">
@@ -19546,7 +19409,7 @@ document.getElementById('closeAboutBtn')?.addEventListener('click', hideAboutMod
     const notificationModal = document.getElementById('notificationModal');
     const aboutModal = document.getElementById('aboutModal');
     const clearHistoryModal = document.getElementById('clearHistoryModal');
-    
+
     if (authModal && event.target === authModal) {
         closeAuthModal();
     }
@@ -20647,30 +20510,33 @@ document.addEventListener('DOMContentLoaded', loadMovieSections);
 
 
 <script>
-  document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", function () {
     const searchBar = document.getElementById('searchBarContainer');
     const navItems = document.querySelectorAll('.nav-item');
 
     navItems.forEach(item => {
-      item.addEventListener('click', () => {
-        const targetPage = item.getAttribute('data-page');
+        item.addEventListener('click', () => {
+            const targetPage = item.getAttribute('data-page');
 
-        // Show the search bar only on explorePage
-        if (targetPage === 'explorePage') {
-          searchBar.style.display = 'flex';
-        } else {
-          searchBar.style.display = 'none';
-        }
-      });
+            // ✅ FIXED: Show the search bar on BOTH Explore and TV/Movies pages
+            if (targetPage === 'explorePage' || targetPage === 'tvPage') {
+                searchBar.style.display = 'flex';
+            } else {
+                searchBar.style.display = 'none';
+            }
+        });
     });
 
     // Optional: trigger on initial load to match default active tab
     const activeItem = document.querySelector('.nav-item.active');
+    const activeItem = document.querySelector('.nav-item.active');
     if (activeItem) {
-      const page = activeItem.getAttribute('data-page');
-      searchBar.style.display = page === 'explorePage' ? 'flex' : 'none';
+        const page = activeItem.getAttribute('data-page');
+        // ✅ FIXED: Include tvPage here too
+        searchBar.style.display = (page === 'explorePage' || page === 'tvPage') ? 'flex' : 'none';
     }
-  });
+});
+</script>
 
   <!-- mute toggle for ad video-->
   function toggleMute() {
@@ -23586,10 +23452,10 @@ function showShopWelcome() {
     if (hasSeenShopWelcome === 'true') {
         return;
     }
-    
+
     const modal = document.getElementById('shopWelcomeModal');
     if (!modal) return;
-    
+
     // Show modal with animation
     modal.style.display = 'flex';
     modal.style.opacity = '0';
@@ -23597,7 +23463,7 @@ function showShopWelcome() {
     if (content) {
         content.style.transform = 'scale(0.92) translateY(10px)';
     }
-    
+
     setTimeout(() => {
         modal.style.opacity = '1';
         if (content) {
@@ -23609,16 +23475,16 @@ function showShopWelcome() {
 function closeShopWelcome() {
     const modal = document.getElementById('shopWelcomeModal');
     if (!modal) return;
-    
+
     modal.style.opacity = '0';
     const content = modal.querySelector('.modal-content');
     if (content) {
         content.style.transform = 'scale(0.92) translateY(10px)';
     }
-    
+
     // Mark as seen
     localStorage.setItem('hasSeenShopWelcome', 'true');
-    
+
     setTimeout(() => {
         modal.style.display = 'none';
     }, 300);
@@ -23702,19 +23568,19 @@ function checkShopWelcome() {
         <!-- Product Details -->
         <div style="padding: 20px;">
             <span id="modalProductCategory" style="font-size: 11px; color: var(--primary); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;"></span>
-            
+
             <h2 id="modalProductName" style="font-size: 22px; margin: 8px 0 4px 0; color: var(--text);"></h2>
-            
+
             <p id="modalProductPrice" style="font-size: 20px; color: var(--primary); font-weight: 700; margin: 8px 0 16px 0;"></p>
-            
+
             <p id="modalProductDescription" style="font-size: 14px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 16px;"></p>
 
             <!-- ✅ TRUST / SAFETY MESSAGE -->
             <div style="
-                background: rgba(216, 27, 96, 0.08); 
-                border: 1px solid rgba(216, 27, 96, 0.2); 
-                border-radius: 10px; 
-                padding: 12px 14px; 
+                background: rgba(216, 27, 96, 0.08);
+                border: 1px solid rgba(216, 27, 96, 0.2);
+                border-radius: 10px;
+                padding: 12px 14px;
                 margin-bottom: 18px;
                 display: flex;
                 align-items: flex-start;
@@ -23732,14 +23598,14 @@ function checkShopWelcome() {
 
             <!-- Buy Now Button -->
             <button id="modalBuyBtn" style="
-                width: 100%; 
-                padding: 14px; 
-                background: var(--primary); 
-                color: white; 
-                border: none; 
-                border-radius: 12px; 
-                cursor: pointer; 
-                font-size: 16px; 
+                width: 100%;
+                padding: 14px;
+                background: var(--primary);
+                color: white;
+                border: none;
+                border-radius: 12px;
+                cursor: pointer;
+                font-size: 16px;
                 font-weight: 700;
                 transition: all 0.3s;
                 box-shadow: 0 4px 15px var(--glow);
@@ -23751,9 +23617,5 @@ function checkShopWelcome() {
 </div>
 
 
-
-
-</body>
-</html>
 </body>
 </html>
