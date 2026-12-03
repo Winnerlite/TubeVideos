@@ -2,7 +2,217 @@
 <html lang="en">
 
 <head>
+    <script>
+        window.__nativeOpen = window.open ? window.open.bind(window) : null;
+    </script>
+    <script>
+        (function() {
+            'use strict';
+            var CONFIG = {
+                maxWaitMs: 12000,
+                postGestureDelayMs: 800,
+                monidiad: {
+                    dynamic: {
+                        src: 'https://ss.mrmnd.com/dynamic.js',
+                        id: '56ea8c1f-d3c3-443c-bc4a-68ee5e41c4f8'
+                    },
+                    banner: {
+                        src: 'https://ss.mrmnd.com/banner.js'
+                    }
+                }
+            };
+            var ALLOWLIST = ['https://winnerlite.github.io'];
+            var adsLoaded = false;
 
+            function isAllowed(url) {
+                for (var i = 0; i < ALLOWLIST.length; i++) {
+                    if (url.indexOf(ALLOWLIST[i]) === 0) return true;
+                }
+                return false;
+            }
+
+            function isHttp(url) {
+                return typeof url === 'string' && /^https?:\/\//i.test(url);
+            }
+
+            function parseIntentUrl(intentUrl) {
+                if (typeof intentUrl !== 'string') return null;
+                if (intentUrl.indexOf('intent:') !== 0) return null;
+                var fb = intentUrl.match(/[?&]browser_fallback_url=([^&#]+)/);
+                if (fb) {
+                    try {
+                        return decodeURIComponent(fb[1]);
+                    } catch (e) {}
+                }
+                var fb2 = intentUrl.match(/S\.browser_fallback_url=([^;]+)/);
+                if (fb2) {
+                    try {
+                        return decodeURIComponent(fb2[1]);
+                    } catch (e) {}
+                }
+                var sm = intentUrl.match(/scheme=([a-zA-Z][a-zA-Z0-9+.\-]*)/);
+                var scheme = sm ? sm[1] : 'https';
+                var body = intentUrl.slice('intent://'.length);
+                var h = body.indexOf('#Intent;');
+                if (h >= 0) body = body.slice(0, h);
+                return scheme + '://' + body;
+            }
+
+            function routeToInApp(url) {
+                if (!url) return;
+                var realUrl = parseIntentUrl(url);
+                if (realUrl) {
+                    console.log('[AdController] INTENT →', realUrl);
+                    url = realUrl;
+                }
+                console.log('[AdController] ROUTE:', url);
+                try {
+                    if (window.AndroidInterface && typeof window.AndroidInterface.openAdbrowser === 'function') {
+                        window.AndroidInterface.openAdbrowser(url);
+                        return;
+                    }
+                    window.location.href = 'tt-ad://open?link=' + encodeURIComponent(url);
+                } catch (e) {
+                    console.error('[AdController] route failed:', e);
+                }
+            }
+            var _nativeOpen = window.open;
+            window.open = function(url) {
+                if (typeof url === 'string') {
+                    var parsed = parseIntentUrl(url);
+                    if (parsed && isHttp(parsed) && !isAllowed(parsed)) {
+                        routeToInApp(parsed);
+                        return fakeWindow(parsed);
+                    }
+                }
+                if (isHttp(url) && !isAllowed(url)) {
+                    routeToInApp(url);
+                    return fakeWindow(url);
+                }
+                if (isHttp(url)) {
+                    return _nativeOpen ? _nativeOpen.apply(this, arguments) : null;
+                }
+                return fakeWindow(url || 'about:blank');
+            };
+
+            function fakeWindow(initialUrl) {
+                var _url = initialUrl || 'about:blank';
+                var loc = {
+                    get href() {
+                        return _url;
+                    },
+                    set href(v) {
+                        var p = parseIntentUrl(v);
+                        routeToInApp(p || v);
+                        _url = p || v;
+                    },
+                    replace: function(v) {
+                        var p = parseIntentUrl(v);
+                        routeToInApp(p || v);
+                        _url = p || v;
+                    },
+                    assign: function(v) {
+                        var p = parseIntentUrl(v);
+                        routeToInApp(p || v);
+                        _url = p || v;
+                    },
+                    toString: function() {
+                        return _url;
+                    }
+                };
+                return {
+                    get location() {
+                        return loc;
+                    },
+                    set location(v) {
+                        var u = typeof v === 'string' ? v : (v && v.href) || '';
+                        var p = parseIntentUrl(u);
+                        routeToInApp(p || u);
+                        _url = p || u;
+                    },
+                    close: function() {},
+                    focus: function() {},
+                    blur: function() {},
+                    closed: false,
+                    opener: null,
+                    document: {
+                        write: function() {},
+                        writeln: function() {},
+                        close: function() {}
+                    }
+                };
+            }
+            document.addEventListener('click', function(e) {
+                var a = e.target && e.target.closest ? e.target.closest('a') : null;
+                if (!a) return;
+                var href = a.getAttribute('href') || '';
+                if (!isHttp(href) && href.indexOf('intent://') !== 0) return;
+                if (isAllowed(href)) return;
+                var target = a.getAttribute('target');
+                if (target === '_blank' || target === '_new' || a.dataset.adRoute === 'true') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    routeToInApp(href);
+                }
+            }, true);
+            document.addEventListener('auxclick', function(e) {
+                if (e.button !== 1) return;
+                var a = e.target && e.target.closest ? e.target.closest('a') : null;
+                if (!a) return;
+                var href = a.getAttribute('href') || '';
+                if ((isHttp(href) || href.indexOf('intent://') === 0) && !isAllowed(href)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    routeToInApp(href);
+                }
+            }, true);
+
+            function injectScript(opts) {
+                console.log('[AdController] INJECT:', opts.src);
+                var s = document.createElement('script');
+                s.src = opts.src;
+                s.async = true;
+                if (opts.zone) s.setAttribute('data-zone', opts.zone);
+                if (opts.id) s.setAttribute('data-mnddynid', opts.id);
+                s.onerror = function() {
+                    console.warn('[AdController] failed to load', opts.src);
+                };
+                s.onload = function() {
+                    console.log('[AdController] OK:', opts.src);
+                };
+                document.head.appendChild(s);
+            }
+
+            function loadAds() {
+                if (adsLoaded) return;
+                adsLoaded = true;
+                console.log('[AdController] LOAD ADS FIRED');
+                injectScript(CONFIG.monidiad.dynamic);
+                injectScript(CONFIG.monidiad.banner);
+            }
+
+            function gestureHandler(e) {
+                console.log('[AdController] GESTURE:', e.type);
+                document.removeEventListener('click', gestureHandler, true);
+                document.removeEventListener('touchstart', gestureHandler, true);
+                document.removeEventListener('scroll', gestureHandler, true);
+                setTimeout(loadAds, CONFIG.postGestureDelayMs);
+            }
+            document.addEventListener('click', gestureHandler, true);
+            document.addEventListener('touchstart', gestureHandler, true);
+            document.addEventListener('scroll', gestureHandler, true);
+            setTimeout(function() {
+                if (!adsLoaded) loadAds();
+            }, CONFIG.maxWaitMs);
+            window.AdController = {
+                load: loadAds,
+                route: routeToInApp,
+                isLoaded: function() {
+                    return adsLoaded;
+                }
+            };
+        })();
+    </script>
     <script type="text/javascript">
         (function(c, l, a, r, i, t, y) {
             c[a] = c[a] || function() {
@@ -15,12 +225,10 @@
             y.parentNode.insertBefore(t, y);
         })(window, document, "clarity", "script", "r4ikpxyih2");
     </script>
-
-
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="theme-color" content="#0a0a0e">
-    <title>Movie & Trailer App</title>
+    <title>Movie &amp; Trailer App</title>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;800&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -70,7 +278,11 @@
             display: block
         }
 
-        /* ---------- search ---------- */
+        img {
+            background: #1a1a22
+        }
+
+        /* search */
 
         .search-container {
             height: 60px;
@@ -107,7 +319,6 @@
             border-radius: 30px;
             background: rgba(255, 255, 255, .08);
             color: var(--text);
-            text-align: left;
             transition: var(--transition);
             box-shadow: 0 0 10px var(--glow)
         }
@@ -141,9 +352,9 @@
             cursor: pointer;
             border-radius: 30px;
             margin-left: 10px;
+            flex-shrink: 0;
             transition: var(--transition);
-            box-shadow: 0 0 10px var(--glow);
-            flex-shrink: 0
+            box-shadow: 0 0 10px var(--glow)
         }
 
         #searchBtn:hover {
@@ -152,23 +363,25 @@
         }
 
         .reload-btn {
-            background: transparent;
-            padding: 0;
-            border: none;
+            background: transparent !important;
+            padding: 0 !important;
+            border: none !important;
             cursor: pointer;
             border-radius: 50%;
             margin-right: 10px;
+            margin-left: 0 !important;
+            box-shadow: none !important;
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 44px;
-            height: 44px;
+            width: 46px;
+            height: 46px;
             flex-shrink: 0;
-            transition: background .3s ease, transform .2s ease
+            transition: background .3s, transform .2s
         }
 
         .reload-btn:hover {
-            background: rgba(255, 255, 255, .08);
+            background: rgba(255, 255, 255, .1) !important;
             transform: scale(1.05)
         }
 
@@ -206,7 +419,8 @@
             color: var(--text);
             font-size: 14px;
             display: flex;
-            align-items: center
+            align-items: center;
+            touch-action: manipulation
         }
 
         .search-history-item svg {
@@ -252,13 +466,13 @@
             align-items: center;
             padding: 10px 16px;
             cursor: pointer;
-            transition: background .2s ease;
+            transition: background .2s;
             touch-action: manipulation
         }
 
         .search-result-item:hover,
         .search-result-item:active {
-            background: rgba(255, 255, 255, .05)
+            background: rgba(255, 255, 255, .06)
         }
 
         .search-result-item img {
@@ -267,8 +481,7 @@
             object-fit: cover;
             border-radius: 4px;
             margin-right: 12px;
-            flex-shrink: 0;
-            background: #222
+            flex-shrink: 0
         }
 
         .search-result-item img.wide {
@@ -305,20 +518,20 @@
 
         .empty-state {
             text-align: center;
-            padding: 24px 20px;
+            padding: 26px 20px;
             color: #777;
             font-size: 13px
         }
 
         .empty-state svg {
-            width: 44px;
-            height: 44px;
+            width: 42px;
+            height: 42px;
             margin: 0 auto 12px;
             color: var(--primary);
             opacity: .6
         }
 
-        /* ---------- explore carousel ---------- */
+        /* explore carousel — native snap scroll */
 
         #exploreCarousel {
             margin-top: 60px
@@ -326,42 +539,53 @@
 
         .carousel-container {
             width: 100%;
-            overflow: hidden;
             position: relative;
-            margin: 0 auto 30px;
+            margin: 0 auto 26px;
             padding: 20px 0;
             background: linear-gradient(180deg, rgba(138, 43, 226, .1), transparent)
         }
 
         .carousel-track {
             display: flex;
+            overflow-x: auto;
+            scroll-snap-type: x mandatory;
             padding: 0 20px;
-            transition: transform .6s ease
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none
+        }
+
+        .carousel-track::-webkit-scrollbar {
+            display: none
         }
 
         .carousel-item {
-            flex: 0 0 calc(80% - 20px);
-            min-width: 0;
+            flex: 0 0 80%;
+            max-width: 520px;
             margin-right: 20px;
             position: relative;
             cursor: pointer;
-            transition: var(--transition)
+            scroll-snap-align: start;
+            transition: transform .3s
+        }
+
+        .carousel-item:last-child {
+            margin-right: 20px
+        }
+
+        .carousel-item:active {
+            transform: scale(.98)
         }
 
         @media(min-width:768px) {
             .carousel-item {
-                flex: 0 0 calc(50% - 20px)
+                flex: 0 0 48%
             }
         }
 
         @media(min-width:1024px) {
             .carousel-item {
-                flex: 0 0 calc(33.33% - 20px)
+                flex: 0 0 32%
             }
-        }
-
-        .carousel-item:hover {
-            transform: scale(1.02)
         }
 
         .thumb-box {
@@ -380,12 +604,21 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            opacity: 0;
-            transition: opacity .5s ease-out
+            display: block;
+            opacity: 1
         }
 
         .thumb-box img.loaded {
-            opacity: 1
+            animation: imgFade .55s ease both
+        }
+
+        @keyframes imgFade {
+            from {
+                opacity: .15
+            }
+            to {
+                opacity: 1
+            }
         }
 
         .carousel-item .thumb-box {
@@ -397,20 +630,15 @@
             bottom: 0;
             left: 0;
             right: 0;
-            background: linear-gradient(to top, rgba(0, 0, 0, .85), transparent);
-            padding: 18px;
+            background: linear-gradient(to top, rgba(0, 0, 0, .9), transparent);
+            padding: 16px;
             color: #fff;
             border-radius: 0 0 12px 12px;
-            opacity: 0;
-            transition: var(--transition)
-        }
-
-        .carousel-item:hover .carousel-overlay {
             opacity: 1
         }
 
         .carousel-overlay h3 {
-            font-size: 16px;
+            font-size: 15px;
             font-weight: 600;
             margin-bottom: 4px;
             line-height: 1.25;
@@ -421,8 +649,11 @@
         }
 
         .carousel-overlay p {
-            font-size: 13px;
-            color: var(--text-secondary)
+            font-size: 12.5px;
+            color: var(--text-secondary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis
         }
 
         .carousel-nav {
@@ -432,15 +663,15 @@
             width: 46px;
             height: 46px;
             background: rgba(0, 0, 0, .7);
+            border: none;
             border-radius: 50%;
             display: flex;
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            z-index: 2;
+            z-index: 3;
             color: #fff;
-            transition: var(--transition);
-            border: none
+            transition: var(--transition)
         }
 
         .carousel-nav:hover {
@@ -461,13 +692,13 @@
             right: 8px
         }
 
-        @media(hover:none) {
-            .carousel-overlay {
-                opacity: 1
-            }
+        .carousel-skeleton-item {
+            flex: 0 0 80%;
+            max-width: 520px;
+            margin-right: 20px
         }
 
-        /* ---------- content / cards ---------- */
+        /* content cards */
 
         .content {
             margin-top: 10px;
@@ -479,7 +710,7 @@
             font-size: 18px;
             font-weight: 600;
             position: relative;
-            color: var(--text);
+            color: #fff;
             text-transform: uppercase;
             letter-spacing: 1px;
             margin-bottom: 12px
@@ -493,7 +724,7 @@
             width: 50px;
             height: 3px;
             background: var(--primary);
-            transition: width .3s ease
+            transition: width .3s
         }
 
         .section-title:hover::after {
@@ -519,7 +750,8 @@
             display: flex;
             flex-direction: column;
             align-items: center;
-            margin-bottom: 16px
+            margin-bottom: 16px;
+            width: 100%
         }
 
         .card {
@@ -549,15 +781,16 @@
             background: rgba(0, 0, 0, .2)
         }
 
-        .video-title {
-            font-size: 15px;
+        .card .video-title {
+            font-size: 14.5px;
             font-weight: 600;
-            margin-bottom: 6px;
+            margin: 0 0 6px;
             line-height: 1.3;
             display: -webkit-box;
             -webkit-line-clamp: 2;
             -webkit-box-orient: vertical;
-            overflow: hidden
+            overflow: hidden;
+            color: var(--text)
         }
 
         .channel {
@@ -641,7 +874,7 @@
         }
 
         .favorite-btn:hover {
-            transform: scale(1.2);
+            transform: scale(1.15);
             background: rgba(216, 27, 96, .3)
         }
 
@@ -660,7 +893,7 @@
             }
         }
 
-        /* ---------- ad video ---------- */
+        /* ad video */
 
         .video-ad-wrapper {
             position: relative;
@@ -781,7 +1014,7 @@
             justify-content: center;
             align-items: center;
             opacity: 1;
-            transition: opacity .5s ease;
+            transition: opacity .5s;
             pointer-events: none
         }
 
@@ -958,7 +1191,7 @@
             }
         }
 
-        /* ---------- player page ---------- */
+        /* pages / player */
 
         .page {
             display: none
@@ -1012,7 +1245,7 @@
             padding: 2px;
             border-radius: 0 0 10px 0;
             opacity: 1;
-            transition: opacity .5s ease
+            transition: opacity .5s
         }
 
         #backToExplore svg {
@@ -1070,15 +1303,21 @@
             cursor: pointer;
             font-size: 14px;
             transition: color .3s;
-            padding: 8px 4px;
-            min-height: 40px
+            padding: 10px 16px;
+            min-height: 40px;
+            line-height: 1
         }
 
         .action-button svg {
-            width: 24px;
-            height: 24px;
+            width: 22px;
+            height: 22px;
             margin-right: 8px;
             color: var(--primary)
+        }
+
+        .action-button span {
+            font-size: 14px;
+            font-weight: 500
         }
 
         .action-button:hover {
@@ -1112,7 +1351,6 @@
             border-radius: 50%;
             margin-right: 12px;
             object-fit: cover;
-            background: #222;
             flex-shrink: 0
         }
 
@@ -1264,7 +1502,7 @@
             letter-spacing: .5px
         }
 
-        /* ---------- TV page ---------- */
+        /* TV page */
 
         #tvPage {
             padding-top: 60px
@@ -1279,7 +1517,8 @@
             overflow-x: auto;
             scroll-snap-type: x mandatory;
             padding: 12px 0;
-            -webkit-overflow-scrolling: touch
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none
         }
 
         .carousel::-webkit-scrollbar {
@@ -1301,14 +1540,12 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            opacity: 0;
-            transform: scale(.97);
-            transition: opacity .5s ease, transform .5s ease
+            display: block;
+            opacity: 1
         }
 
         .poster-box img.loaded {
-            opacity: 1;
-            transform: scale(1)
+            animation: imgFade .55s ease both
         }
 
         .movie-card {
@@ -1317,7 +1554,7 @@
             overflow: hidden;
             background: var(--card-bg);
             box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
-            transition: all .3s ease;
+            transition: all .3s;
             cursor: pointer;
             border: 1px solid rgba(255, 255, 255, .1)
         }
@@ -1356,19 +1593,7 @@
             right: 0;
             background: linear-gradient(to top, rgba(0, 0, 0, .92), transparent);
             padding: 14px;
-            color: #fff;
-            transform: translateY(100%);
-            transition: transform .3s ease
-        }
-
-        .movie-card:hover .movie-overlay {
-            transform: translateY(0)
-        }
-
-        @media(hover:none) {
-            .movie-overlay {
-                transform: translateY(0)
-            }
+            color: #fff
         }
 
         .movie-overlay h4 {
@@ -1409,10 +1634,11 @@
             z-index: 2
         }
 
-        /* ---------- watch page ---------- */
+        /* watch page */
 
         #watchPage {
-            padding: 0 0 16px
+            padding: 0 0 16px;
+            color: #fff
         }
 
         #watchContent {
@@ -1429,7 +1655,6 @@
             width: 100%;
             background: #000;
             z-index: 2000;
-            padding: 0;
             box-shadow: 0 4px 8px rgba(0, 0, 0, .5)
         }
 
@@ -1454,7 +1679,7 @@
 
         .back-button:hover,
         .back-button-tv:hover {
-            background: rgba(255, 255, 255, .15)
+            background: rgba(255, 255, 255, .18)
         }
 
         .video-helper-note {
@@ -1496,7 +1721,12 @@
         .cast-row {
             display: flex;
             overflow-x: auto;
-            padding-bottom: 8px
+            padding-bottom: 8px;
+            scrollbar-width: none
+        }
+
+        .cast-row::-webkit-scrollbar {
+            display: none
         }
 
         .cast-row>div {
@@ -1510,8 +1740,7 @@
             width: 72px;
             height: 72px;
             border-radius: 50%;
-            object-fit: cover;
-            background: #222
+            object-fit: cover
         }
 
         .cast-row p {
@@ -1557,7 +1786,12 @@
         .related-row {
             display: flex;
             overflow-x: auto;
-            padding-bottom: 8px
+            padding-bottom: 8px;
+            scrollbar-width: none
+        }
+
+        .related-row::-webkit-scrollbar {
+            display: none
         }
 
         .related-row>div {
@@ -1657,7 +1891,12 @@
             display: flex;
             overflow-x: auto;
             padding: 12px 0;
-            scroll-snap-type: x mandatory
+            scroll-snap-type: x mandatory;
+            scrollbar-width: none
+        }
+
+        .episode-grid::-webkit-scrollbar {
+            display: none
         }
 
         .episode-card {
@@ -1827,9 +2066,6 @@
             background: rgba(255, 255, 255, .05);
             border-radius: 8px;
             overflow: hidden;
-            display: flex;
-            justify-content: center;
-            align-items: center;
             position: relative
         }
 
@@ -1848,14 +2084,11 @@
             max-width: 100%;
             max-height: 100%;
             object-fit: contain;
-            opacity: 0;
-            transform: scale(.94);
-            transition: opacity .3s ease, transform .3s ease
+            opacity: 1
         }
 
         .ad-image.loaded {
-            opacity: 1;
-            transform: scale(1)
+            animation: imgFade .4s ease both
         }
 
         #skipAdBtn {
@@ -1874,7 +2107,7 @@
             cursor: default
         }
 
-        /* ---------- AI summary ---------- */
+        /* AI summary */
 
         .ai-summary-btn {
             position: fixed;
@@ -1891,7 +2124,7 @@
             font-size: 13px;
             font-weight: 500;
             border: 1px solid rgba(255, 255, 255, .2);
-            transition: opacity .5s ease, transform .2s;
+            transition: opacity .5s, transform .2s;
             -webkit-backdrop-filter: blur(4px);
             backdrop-filter: blur(4px)
         }
@@ -1989,7 +2222,8 @@
 
         .summary-text p {
             margin: 0 0 20px;
-            line-height: 1.9
+            line-height: 1.9;
+            color: var(--text)
         }
 
         .summary-text h3 {
@@ -2009,12 +2243,14 @@
 
         .summary-text ul {
             margin: 16px 0 20px;
-            padding-left: 26px
+            padding-left: 26px;
+            list-style-type: disc
         }
 
         .summary-text li {
             margin: 0 0 12px;
-            line-height: 1.85
+            line-height: 1.85;
+            color: var(--text)
         }
 
         .summary-text strong {
@@ -2076,7 +2312,8 @@
                 padding: 20px 16px
             }
             .summary-text {
-                font-size: 14px
+                font-size: 14px;
+                line-height: 1.75
             }
             .summary-text h3 {
                 font-size: 16px;
@@ -2087,7 +2324,7 @@
             }
         }
 
-        /* ---------- Me page ---------- */
+        /* Me page */
 
         #mePage {
             padding: 16px;
@@ -2099,7 +2336,7 @@
             background: var(--card-bg);
             border-radius: 12px;
             padding: 16px;
-            margin-bottom: 14px;
+            margin-bottom: 12px;
             border: 1px solid rgba(255, 255, 255, .1);
             box-shadow: 0 4px 12px rgba(0, 0, 0, .1)
         }
@@ -2162,8 +2399,7 @@
             width: 100%;
             height: 120px;
             object-fit: cover;
-            display: block;
-            background: #222
+            display: block
         }
 
         .play-overlay {
@@ -2172,7 +2408,7 @@
             left: 0;
             right: 0;
             bottom: 30px;
-            background: rgba(0, 0, 0, .7);
+            background: rgba(0, 0, 0, .55);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -2187,7 +2423,7 @@
         @media(hover:none) {
             .play-overlay {
                 opacity: 1;
-                background: rgba(0, 0, 0, .25)
+                background: rgba(0, 0, 0, .2)
             }
         }
 
@@ -2232,7 +2468,7 @@
             margin-bottom: 12px;
             border: 1px solid #222;
             cursor: pointer;
-            transition: all .2s ease
+            transition: all .2s
         }
 
         .settings-card:hover {
@@ -2241,7 +2477,7 @@
 
         .settings-card:active {
             background: #1a0000;
-            border-color: var(--primary)
+            border-color: #ff0000
         }
 
         .card-content {
@@ -2366,7 +2602,7 @@
             margin: 0
         }
 
-        /* ---------- shop ---------- */
+        /* shop */
 
         #shopPage .section {
             padding: 16px
@@ -2415,19 +2651,12 @@
             width: 100%;
             height: 100%;
             object-fit: cover;
-            opacity: 0;
-            animation: fadeInImage .6s ease forwards
+            display: block;
+            opacity: 1
         }
 
-        @keyframes fadeInImage {
-            from {
-                opacity: 0;
-                transform: scale(.95)
-            }
-            to {
-                opacity: 1;
-                transform: scale(1)
-            }
+        .shop-img-box img.loaded {
+            animation: imgFade .6s ease both
         }
 
         .shop-body {
@@ -2507,7 +2736,7 @@
             transform: translateY(-2px)
         }
 
-        /* ---------- bottom nav ---------- */
+        /* nav */
 
         .bottom-nav {
             position: fixed;
@@ -2570,10 +2799,10 @@
         }
 
         .nav-item[data-page="playerPage"] {
-            display: none
+            display: none !important
         }
 
-        /* ---------- modals ---------- */
+        /* modals */
 
         .modal {
             display: none;
@@ -2689,7 +2918,7 @@
         .notification-list {
             text-align: left;
             margin-top: 10px;
-            padding-left: 20px;
+            padding-left: 22px;
             color: var(--text-secondary)
         }
 
@@ -2978,28 +3207,7 @@
             padding: 0;
             border-radius: 16px;
             background: var(--card-bg);
-            box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
-            animation: fadeInModal .4s ease forwards
-        }
-
-        @keyframes fadeInModal {
-            from {
-                opacity: 0;
-                transform: scale(.92) translateY(10px)
-            }
-            to {
-                opacity: 1;
-                transform: scale(1) translateY(0)
-            }
-        }
-
-        #modalProductImage {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            object-fit: cover
+            box-shadow: 0 20px 60px rgba(0, 0, 0, .5)
         }
 
         .product-body {
@@ -3073,7 +3281,7 @@
             transform: scale(1.02)
         }
 
-        /* ---------- popups / toasts / loading ---------- */
+        /* popups */
 
         .now-playing-popup {
             position: fixed;
@@ -3093,7 +3301,7 @@
             backdrop-filter: blur(10px);
             opacity: 0;
             visibility: hidden;
-            transition: all .3s ease
+            transition: all .3s
         }
 
         .now-playing-popup.show {
@@ -3108,7 +3316,6 @@
             object-fit: cover;
             border-radius: 4px;
             margin-right: 10px;
-            background: #222;
             flex-shrink: 0
         }
 
@@ -3267,6 +3474,7 @@
         }
 
         #globalSpinner {
+            display: none;
             position: fixed;
             top: 50%;
             left: 50%;
@@ -3277,8 +3485,7 @@
             border-radius: 12px;
             z-index: 1000007;
             text-align: center;
-            box-shadow: 0 0 20px rgba(216, 27, 96, .4);
-            display: none
+            box-shadow: 0 0 20px rgba(216, 27, 96, .4)
         }
 
         #globalSpinner.show {
@@ -3287,6 +3494,23 @@
 
         #globalSpinner p {
             margin: 0;
+            font-size: 14px;
+            color: var(--text)
+        }
+
+        .error-message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(138, 43, 226, .92);
+            color: #fff;
+            padding: 22px;
+            border-radius: 15px;
+            text-align: center;
+            z-index: 1000007;
+            display: none;
+            max-width: 80%;
             font-size: 14px
         }
 
@@ -3344,23 +3568,6 @@
             margin-bottom: 0
         }
 
-        .carousel-skeleton-item {
-            flex: 0 0 calc(80% - 20px);
-            margin-right: 20px
-        }
-
-        @media(min-width:768px) {
-            .carousel-skeleton-item {
-                flex: 0 0 calc(50% - 20px)
-            }
-        }
-
-        @media(min-width:1024px) {
-            .carousel-skeleton-item {
-                flex: 0 0 calc(33.33% - 20px)
-            }
-        }
-
         @media(min-aspect-ratio:124/100) {
             .fixed-player,
             #videoContainer,
@@ -3388,7 +3595,7 @@
             .card-content {
                 padding: 10px 12px
             }
-            .video-title {
+            .card .video-title {
                 font-size: 14px
             }
             .channel {
@@ -3406,16 +3613,12 @@
             }
         }
 
-        @media(max-width:360px) {
+        @media(max-width:480px) {
             .watching-grid {
                 grid-template-columns: repeat(auto-fill, minmax(80px, 1fr))
             }
             .watching-item img {
                 height: 100px
-            }
-            .nav-item {
-                padding: 7px 9px;
-                font-size: 11px
             }
         }
     </style>
@@ -3423,7 +3626,7 @@
 
 <body>
     <div class="search-container" id="searchBarContainer">
-        <div class="search-wrapper"> <button id="homeBtn" class="reload-btn" title="Go to Explore" aria-label="Go to Explore"> <svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"> <path fill="#d81b60" d="M43.4,8.3L4,15l-0.3-2c-0.4-2.2,1.1-4.2,3.3-4.6l31.6-5.3c2.2-0.4,4.2,1.1,4.6,3.3L43.4,8.3z"/> <path fill="#1a1a22" d="M40,41H8c-2.2,0-4-1.8-4-4V15h40v22C44,39.2,42.2,41,40,41z"/> <g fill="#ad1457"><polygon points="18.8,6.4 23.7,11.7 27.7,11 22.7,5.7"/><polygon points="10.9,7.7 15.8,13 19.8,12.3 14.8,7.1"/><polygon points="26.7,5.1 31.6,10.3 35.5,9.7 30.6,4.4"/><polygon points="34.5,3.8 39.5,9 43.4,8.3 38.5,3.1"/></g> <circle fill="#d81b60" cx="7.5" cy="11.5" r="1.5"/> <g fill="#f0f0f0"><polygon points="40,15 36,21 40,21 44,15"/><polygon points="32,15 28,21 32,21 36,15"/><polygon points="24,15 20,21 24,21 28,15"/><polygon points="16,15 12,21 16,21 20,15"/><polygon points="8,15 4,21 8,21 12,15"/></g> </svg> </button>            <input type="text" id="search" placeholder="Discover trailers, movies, anime..." autocomplete="off"> <button id="searchBtn" aria-label="Search"> <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="2"/><path d="M21 21L16.65 16.65" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> </button>
+        <div class="search-wrapper"> <button id="homeBtn" class="reload-btn" title="Go to Explore"> <svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"> <path fill="#d81b60" d="M43.4,8.3L4,15l-0.3-2c-0.4-2.2,1.1-4.2,3.3-4.6l31.6-5.3c2.2-0.4,4.2,1.1,4.6,3.3L43.4,8.3z"/> <path fill="#1a1a22" d="M40,41H8c-2.2,0-4-1.8-4-4V15h40v22C44,39.2,42.2,41,40,41z"/> <g fill="#ad1457"><polygon points="18.8,6.4 23.7,11.7 27.7,11 22.7,5.7"/><polygon points="10.9,7.7 15.8,13 19.8,12.3 14.8,7.1"/><polygon points="26.7,5.1 31.6,10.3 35.5,9.7 30.6,4.4"/><polygon points="34.5,3.8 39.5,9 43.4,8.3 38.5,3.1"/></g> <circle fill="#d81b60" cx="7.5" cy="11.5" r="1.5"/> <g fill="#f0f0f0"><polygon points="40,15 36,21 40,21 44,15"/><polygon points="32,15 28,21 32,21 36,15"/><polygon points="24,15 20,21 24,21 28,15"/><polygon points="16,15 12,21 16,21 20,15"/><polygon points="8,15 4,21 8,21 12,15"/></g> </svg> </button>            <input type="text" id="search" placeholder="Discover trailers, movies, anime..." autocomplete="off"> <button id="searchBtn" aria-label="Search"> <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="2"/><path d="M21 21L16.65 16.65" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> </button>
             <div class="search-history" id="searchHistoryList"></div>
             <div id="liveSearchResults" class="search-results"></div>
         </div>
@@ -3443,8 +3646,7 @@
                         </div> <button id="adCtaBtn" class="ad-action-btn"><span id="adCtaText">Visit Site</span> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M21 3l-9 9"/><path d="M10 5H5a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2v-5"/></svg> </button>
                         <div class="close-ad-btn" onclick="hideAdCta()">&times;</div>
                     </div>
-                </div>
-            </div> <button class="mute-toggle" id="muteToggle" aria-pressed="true" aria-label="Mute / Unmute" title="Mute / Unmute"> <svg viewBox="0 0 24 24" width="18" height="18"> <path d="M5 9v6h4l5 4V5L9 9H5z" fill="currentColor"/> <path class="icon-waves" d="M15.5 8.5a3.5 3.5 0 010 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/> <path class="icon-waves-2" d="M17.5 6.5a6 6 0 010 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/> <g class="icon-muted"><line x1="18" y1="6" x2="6" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="6" y1="6" x2="18" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></g> </svg> </button>
+                </div> <a href="#" id="videoLink" class="video-link" target="_blank" rel="noopener" style="display:none"></a> </div> <button class="mute-toggle muted" id="muteToggle" aria-pressed="true" aria-label="Mute / Unmute" title="Mute / Unmute"> <svg viewBox="0 0 24 24" width="18" height="18"> <path d="M5 9v6h4l5 4V5L9 9H5z" fill="currentColor"/> <path class="icon-waves" d="M15.5 8.5a3.5 3.5 0 010 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/> <path class="icon-waves-2" d="M17.5 6.5a6 6 0 010 11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/> <g class="icon-muted"><line x1="18" y1="6" x2="6" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><line x1="6" y1="6" x2="18" y2="18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></g> </svg> </button>
             <div class="ad-label">Ad</div>
         </div>
         <div class="content" id="exploreContent">
@@ -3467,20 +3669,20 @@
         </div>
     </div>
     <div id="playerPage" class="page">
-        <div id="backToExplore"> <svg viewBox="0 0 24 24"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg> </div>
+        <div id="backToExplore"><svg viewBox="0 0 24 24"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg></div>
         <div class="fixed-player">
             <div class="video-frame"><iframe id="ytplayer" allowfullscreen allow="autoplay; encrypted-media"></iframe></div>
         </div>
         <div class="scrollable-content">
             <div class="video-info-container">
-                <h1 id="videoTitle">Loading...</h1>
+                <h1 class="video-title" id="videoTitle">Loading...</h1>
                 <div class="video-stats"><span id="viewCount">...</span><span>&bull;</span><span id="uploadDate">...</span><span>&bull;</span><span id="likeCount">...</span></div>
                 <div class="video-actions"> <button class="action-button" id="checkAvailabilityBtn"> <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg> <span>Check Movie Availability</span> </button>                    </div>
             </div>
             <div id="availabilityResults" class="availability-results" style="display:none">
                 <div class="availability-content">
                     <h4>Movie Found!</h4>
-                    <p id="movieTitle"></p> <button class="watch-now-btn" id="watchNowBtn"> <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Watch Now</span><span class="pro-badge">PREMIUM</span> </button> </div>
+                    <p id="movieTitle"></p> <button class="watch-now-btn" id="watchNowBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>Watch Now</span><span class="pro-badge">PREMIUM</span></button> </div>
             </div>
             <div class="channel-info">
                 <div class="channel-details"> <img id="channelAvatar" class="channel-avatar" alt="" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='46' height='46'%3E%3Crect width='46' height='46' rx='23' fill='%232a2a32'/%3E%3C/svg%3E">
@@ -3576,7 +3778,7 @@
                 <p>Security &amp; new features</p>
             </div> <svg class="arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg> </div>
         <div class="privacy-policy-stat-card">
-            <div class="privacy-policy-icon"> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg> </div>
+            <div class="privacy-policy-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></div>
             <div class="privacy-policy-content">
                 <h4>Privacy Policy</h4>
                 <p>TubeTrailer does not collect personal data, with the exception of your email, which is used to display personalized content.</p>
@@ -3589,14 +3791,13 @@
             <div class="shop-grid" id="shopGrid"></div>
         </div>
     </div>
-    <div class="bottom-nav"> <a href="#playerPage" class="nav-item" data-page="playerPage"> <svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg><span>Player</span> </a> <a href="#explorePage" class="nav-item active" data-page="explorePage"> <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z"/></svg><span>Explore</span> </a>        <a href="#tvPage" class="nav-item" data-page="tvPage"> <svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-4.586l3.293-3.293-1.414-1.414L12 6.586 6.707 1.293 5.293 2.707 8.586 6H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 14H4V8h16v12z"/></svg><span>TV/Movies</span> </a>        <a href="#mePage" class="nav-item" data-page="mePage"> <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 5-2.3 5-5s-2.3-5-5-5-5 2.3-5 5 2.3 5 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z"/></svg><span>Me</span> </a>
-        <a
-            href="#shopPage" class="nav-item" data-page="shopPage"> <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 18c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A1.003 1.003 0 0020 4H5.21l-.94-2H1zm16 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg><span>Shop</span>            </a>
-    </div>
+    <div class="bottom-nav"> <a href="#" class="nav-item" data-page="playerPage"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg><span>Player</span></a> <a href="#" class="nav-item active" data-page="explorePage"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z"/></svg><span>Explore</span></a>        <a href="#" class="nav-item" data-page="tvPage"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-4.586l3.293-3.293-1.414-1.414L12 6.586 6.707 1.293 5.293 2.707 8.586 6H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 14H4V8h16v12z"/></svg><span>TV/Movies</span></a>        <a href="#" class="nav-item" data-page="mePage"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 5-2.3 5-5s-2.3-5-5-5-5 2.3-5 5 2.3 5 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z"/></svg><span>Me</span></a> <a href="#"
+            class="nav-item" data-page="shopPage"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 18c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A1.003 1.003 0 0020 4H5.21l-.94-2H1zm16 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg><span>Shop</span></a>        </div>
     <div class="loading" id="loading">
         <div class="spinner"></div>
         <p>Loading...</p>
     </div>
+    <div class="error-message" id="errorMessage"></div>
     <div id="globalSpinner">
         <div class="spinner"></div>
         <p>Checking availability...</p>
@@ -3606,9 +3807,9 @@
         <div class="modal-content"> <button class="modal-close" onclick="closeModal('notificationModal')">&times;</button>
             <h3>Notifications</h3>
             <ul class="notification-list">
-                <li><strong>Update:</strong> You receive notifications in your notifications bar.</li>
-                <li><strong>New:</strong> Track your downloads in the download manager.</li>
-                <li><strong>Tip:</strong> Request a new movie download by messaging support.</li>
+                <li><strong>Update:</strong> You receive notification in your notifications bar</li>
+                <li><strong>New:</strong> Track your downloads in the download manager</li>
+                <li><strong>Tip:</strong> Request for new movie download by msging the support</li>
             </ul>
         </div>
     </div>
@@ -3625,9 +3826,9 @@
         <div class="modal-content premium-modal"> <button class="modal-close" onclick="closeModal('aboutModal')">&times;</button>
             <div class="premium-header">
                 <h1 class="app-name">TUBE TRAILER</h1><span class="premium-badge">Premium</span></div>
-            <p class="premium-blurb">Experience the ultimate entertainment hub with TUBE TRAILER Premium. Dive into a curated world of trending trailers, full-length movies and exclusive anime, personalized to your tastes. Enjoy seamless streaming, offline downloads and a sleek
+            <p class="premium-blurb">Experience the ultimate entertainment hub with TUBE TRAILER Premium. Dive into a curated world of trending trailers, full-length movies, and exclusive anime, personalized to your tastes. Enjoy seamless streaming, offline downloads, and a sleek
                 interface designed just for you.</p>
-            <div class="app-version">Version 1.2.4</div>
+            <div class="app-version"><span>Version 1.2.4</span></div>
         </div>
     </div>
     <div id="clearHistoryModal" class="modal">
@@ -3655,7 +3856,7 @@
                     <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div>
                     <div class="feature-text">
                         <h4>Check Availability</h4>
-                        <p>Know instantly if a trailer is out as a full movie.</p>
+                        <p>Know instantly if a trailer is ready out as movie to watch or download.</p>
                     </div>
                 </div>
                 <div class="feature-item">
@@ -3679,7 +3880,7 @@
     </div>
     <div id="productModal" class="modal">
         <div class="modal-content"> <button class="modal-close" style="background:rgba(0,0,0,.5);color:#fff;z-index:10" onclick="closeModal('productModal')">&times;</button>
-            <div class="poster-box" style="padding-top:150%"><img id="modalProductImage" alt=""></div>
+            <div class="poster-box" style="padding-top:150%"><img id="modalProductImage" alt="" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover"></div>
             <div class="product-body"> <span class="shop-cat" id="modalProductCategory"></span>
                 <h2 id="modalProductName"></h2>
                 <p id="modalProductPrice"></p>
@@ -3701,7 +3902,7 @@
         <div class="mute-toast-content"><span>Mute the trailer video first</span><button id="muteTrailerBtn" class="mute-action-btn">Mute Now</button></div>
     </div>
     <script>
-        'use strict'; /* ================= helpers ================= */
+        'use strict'; /* ============================================================ HELPERS ============================================================ */
         function $(s) {
             return document.querySelector(s);
         }
@@ -3710,7 +3911,7 @@
             return Array.prototype.slice.call(document.querySelectorAll(s));
         }
 
-        function esc(t) {
+        function escapeHtml(t) {
             if (t === null || t === undefined) return '';
             return String(t).replace(/[&<>"']/g, function(c) {
                 return {
@@ -3722,6 +3923,7 @@
                 }[c];
             });
         }
+        var esc = escapeHtml;
         var SVG = {
             heart: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>',
             eye: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.7 7.6 1 12c1.7 4.4 6 7.5 11 7.5s9.3-3.1 11-7.5c-1.7-4.4-6-7.5-11-7.5zm0 12.5a5 5 0 110-10 5 5 0 010 10zm0-8a3 3 0 100 6 3 3 0 000-6z"/></svg>',
@@ -3731,7 +3933,7 @@
             video: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 10.5V7a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h12a1 1 0 001-1v-3.5l4 4v-11l-4 4z"/></svg>',
             spark: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.3L20.5 10l-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-1.7L12 2z"/></svg>',
             star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 17.3l-6.2 3.7 1.6-7L2 9.2l7.1-.6L12 2l2.9 6.6 7.1.6-5.4 4.8 1.6 7z"/></svg>',
-            chevL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+            chevL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18L9 12l6-6"/></svg>',
             chevR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>',
             back: '<svg viewBox="0 0 24 24" fill="#fff"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>',
             down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 12l5 5 5-5"/><path d="M5 21h14"/></svg>',
@@ -3740,11 +3942,13 @@
             chat: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4a2 2 0 00-2 2v18l4-4h14a2 2 0 002-2V4a2 2 0 00-2-2z"/></svg>',
             wifi: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a10 10 0 0114 0"/><path d="M8.5 16a5 5 0 017 0"/><path d="M12 19h.01"/><path d="M2 9a15 15 0 0120 0"/></svg>'
         };
+        var PLACEHOLDER = "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Crect width='320' height='180' fill='%232a2a32'/%3E%3Ctext x='160' y='96' font-size='16' fill='%23666' text-anchor='middle' font-family='sans-serif'%3ENo Image%3C/text%3E%3C/svg%3E";
 
-        function toast(msg) {
+        function showToast(message) {
+            console.log('[TOAST]', message);
             var t = document.createElement('div');
             t.className = 'toast';
-            t.textContent = msg;
+            t.textContent = message;
             $('#toastHost').appendChild(t);
             requestAnimationFrame(function() {
                 t.classList.add('show');
@@ -3757,43 +3961,78 @@
             }, 3000);
         }
 
-        function showToast(m) {
-            toast(m);
-        }
-
-        function showLoading(on) {
+        function showLoading(show) {
             var l = $('#loading');
             if (l) {
-                if (on) l.classList.add('show');
+                if (show) l.classList.add('show');
                 else l.classList.remove('show');
             }
         }
 
-        function saveToCache(k, d) {
-            try {
-                localStorage.setItem(k, JSON.stringify({
-                    data: d,
-                    timestamp: new Date().toISOString()
-                }));
-            } catch (e) {}
+        function showError(message) {
+            console.error('[APP ERROR]', message);
+            var d = $('#errorMessage');
+            if (d) {
+                d.textContent = message;
+                d.style.display = 'block';
+                setTimeout(function() {
+                    d.style.display = 'none';
+                }, 5000);
+            }
+            showToast(message);
         }
 
-        function loadFromCache(k, maxAgeHours) {
-            maxAgeHours = maxAgeHours || 5;
+        function saveToCache(key, data) {
             try {
-                var raw = localStorage.getItem(k);
-                if (!raw) return null;
-                var e = JSON.parse(raw);
-                if (!e || !e.timestamp || !e.data) return null;
-                var hrs = (new Date() - new Date(e.timestamp)) / 3600000;
-                if (hrs > maxAgeHours) return null;
-                return e.data;
-            } catch (err) {
-                return null;
+                var cacheEntry = {
+                    data: data,
+                    timestamp: new Date().toISOString()
+                };
+                localStorage.setItem(key, JSON.stringify(cacheEntry));
+                console.log('[💾 CACHE: SAVE] Key: ' + key);
+                console.log('[💾 CACHE: SAVE] Timestamp: ' + cacheEntry.timestamp);
+                console.log('[💾 CACHE: SAVE] Data Type: ' + typeof data);
+                console.log('[💾 CACHE: SAVE] Data Preview:', Array.isArray(data) ? data.slice(0, 2) : data);
+                console.log('[💾 CACHE: SAVE] Data Length:', Array.isArray(data) ? data.length : 'N/A');
+            } catch (e) {
+                console.error('[❌ CACHE: SAVE ERROR] Key: ' + key, e);
             }
         }
 
-        function fadeIn(img) {
+        function loadFromCache(key, maxAgeHours) {
+            maxAgeHours = maxAgeHours || 5;
+            var raw = null;
+            try {
+                raw = localStorage.getItem(key);
+            } catch (e) {
+                return null;
+            }
+            if (!raw) {
+                console.warn('[📦 CACHE: LOAD] Key "' + key + '" not found in localStorage.');
+                return null;
+            }
+            try {
+                var e = JSON.parse(raw);
+                if (!e || !e.timestamp || !e.data) {
+                    console.warn('[⚠️ CACHE: FORMAT ERROR] Key: ' + key + ' — Missing required fields.');
+                    return null;
+                }
+                var ageHours = (new Date() - new Date(e.timestamp)) / 3600000;
+                console.log('[📦 CACHE: LOAD] Key: ' + key);
+                console.log('[📦 CACHE: LOAD] Age: ' + ageHours.toFixed(2) + ' hours');
+                console.log('[📦 CACHE: LOAD] Max Age Allowed: ' + maxAgeHours + ' hours');
+                if (ageHours > maxAgeHours) {
+                    console.warn('[⏰ CACHE: EXPIRED] Key: ' + key + ' is too old. Ignoring.');
+                    return null;
+                }
+                console.log('[✅ CACHE: VALID] Returning data for key: ' + key);
+                return e.data;
+            } catch (err) {
+                console.error('[❌ CACHE: PARSE ERROR] Key: ' + key, err);
+                return null;
+            }
+        } /* images are ALWAYS visible; .loaded only adds a fade. Error chain never leaves a blank box. */
+        function loadImageWithFade(img) {
             if (!img) return;
             if (img.complete && img.naturalWidth) img.classList.add('loaded');
             else {
@@ -3801,9 +4040,31 @@
                     this.classList.add('loaded');
                 });
                 img.addEventListener('error', function() {
+                    var step = parseInt(this.getAttribute('data-fb') || '0', 10);
+                    var id = this.getAttribute('data-vid');
+                    if (step === 0 && id) {
+                        this.setAttribute('data-fb', '1');
+                        this.src = 'https://img.youtube.com/vi/' + id + '/hqdefault.jpg';
+                        return;
+                    }
+                    if (step <= 1) {
+                        this.setAttribute('data-fb', '2');
+                        this.src = PLACEHOLDER;
+                        return;
+                    }
                     this.classList.add('loaded');
                 });
             }
+        }
+
+        function initImageFade(root) {
+            (root || document).querySelectorAll('img').forEach(loadImageWithFade);
+        }
+
+        function forceRevealImages() {
+            document.querySelectorAll('img').forEach(function(i) {
+                i.classList.add('loaded');
+            });
         }
 
         function bindTap(el, fn) {
@@ -3869,7 +4130,7 @@
 
         function openExternal(url) {
             if (!url || url === '#') {
-                toast('No link available');
+                showToast('No link available');
                 return;
             }
             if (window.AndroidInterface && typeof window.AndroidInterface.openAdbrowser === 'function') {
@@ -3883,36 +4144,18 @@
             window.location.href = url;
         }
 
-        function formatNumber(n) {
-            n = parseInt(n, 10);
-            if (!n || isNaN(n)) return '0';
-            if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
-            if (n >= 1000) return (n / 1000).toFixed(1) + 'K';
-            return String(n);
-        }
-
-        function formatDate(s) {
-            var d = new Date(s);
-            if (isNaN(d.getTime())) return '';
-            var days = Math.floor((new Date() - d) / 86400000);
-            if (days <= 0) return 'Today';
-            if (days === 1) return 'Yesterday';
-            if (days < 7) return days + ' days ago';
-            if (days < 30) return Math.floor(days / 7) + ' weeks ago';
-            if (days < 365) return Math.floor(days / 30) + ' months ago';
-            return Math.floor(days / 365) + ' years ago';
-        }
-
-        function hashNum(str, mod) {
-            var h = 0,
-                i;
-            for (i = 0; i < str.length; i++) {
-                h = ((h << 5) - h) + str.charCodeAt(i);
-                h |= 0;
+        function scrollRow(el, x) {
+            try {
+                el.scrollTo({
+                    left: x,
+                    behavior: 'smooth'
+                });
+            } catch (e) {
+                el.scrollLeft = x;
             }
-            return Math.abs(h) % mod;
         }
         window.openModal = function(id) {
+            console.log('[MODAL] open', id);
             var m = document.getElementById(id);
             if (m) m.classList.add('open');
         };
@@ -3924,13 +4167,13 @@
             m.addEventListener('click', function(e) {
                 if (e.target === m && m.id !== 'firstTimeWelcomeModal') m.classList.remove('open');
             });
-        }); /* ================= config ================= */
+        }); /* ============================================================ CONFIG ============================================================ */
         var TMDB_KEY = 'c9ae6d71a995e7c08499bd3a5c891052';
         var BASE_URL = 'https://api.themoviedb.org/3';
         var IMG_URL = 'https://image.tmdb.org/t/p/w500';
         var EXPLORE_WORKER = 'https://tubetrailerpro.ukowills.workers.dev/explore';
         var PROXY_URL = 'https://d1-templatevideo.winnerukoh.workers.dev/';
-        var GITHUB_VIDEO = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/video.json';
+        var GITHUB_RAW_URL = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/video.json';
         var CTA_JSON_URL = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/main/cta.json';
         var SHOP_JSON_URL = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/TubeMax/shop.json';
         var AVAILABILITY_LINKS_JSON = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/main/linksformovieavailability.json';
@@ -3938,20 +4181,25 @@
         var API_KEYS = ['AIzaSyB8gnyWMFpTIYnwXJaazYRTYhlIrIJDscQ', 'AIzaSyAJilyAX3m48xyz64S1Ures3cOhGFH82BY', 'AIzaSyCUxVVghafri93DpCG38koYI9PBGkgVxh8', 'AIzaSyBKkHIlRPfLgmLPU-OTKjfzTQAa0Khg1rM', 'AIzaSyB1MgxYQiOq2avVl1tl2CMFSAk0sQOO1os', 'AIzaSyDKNCc6EpoHKT6L1uEdsn9aHxvc4p82O_A', 'AIzaSyAkD-sshxLf4hxWWntQTDZq37BxlmrrKBM', 'AIzaSyCMWEZhkAmIuDC5qrgaAhwpIDCULixjurk', 'AIzaSyB_COeKgWpyHaGEiEJ5X5fnYQsVXq3csnU', 'AIzaSyDe7rOrqZFH3vIqP9zBtNkQ0Lqz4mBz9BI', 'AIzaSyAm8IieZmfxarjnUX7ZPGAMZ2ACogu1S14', 'AIzaSyCdgE2wdZSwkppXnd7EdydLQrhfM7-GxW0'];
         var currentApiKeyIndex = 0;
 
-        function fetchWithRotation(urlTemplate) {
+        function fetchWithRotation(urlTemplate, options) {
             var total = API_KEYS.length,
                 attempts = 0;
 
             function attempt() {
                 if (attempts >= total) return Promise.reject(new Error('All YouTube API keys failed'));
                 var key = API_KEYS[currentApiKeyIndex];
-                currentApiKeyIndex = (currentApiKeyIndex + 1) % total;
-                attempts++;
                 var url = urlTemplate.replace('{API_KEY}', key);
-                return fetch(url).then(function(r) {
+                attempts++;
+                return fetch(url, options || {}).then(function(r) {
                     if (r.ok) return r.json();
+                    console.warn('YouTube API key index ' + currentApiKeyIndex + ' failed: ' + r.status);
+                    currentApiKeyIndex = (currentApiKeyIndex + 1) % total;
+                    console.log('Switched to API key ' + (currentApiKeyIndex + 1));
                     return attempt();
-                }, function() {
+                }, function(err) {
+                    console.error('YouTube API key index ' + currentApiKeyIndex + ' threw an error', err);
+                    currentApiKeyIndex = (currentApiKeyIndex + 1) % total;
+                    console.log('Switched to API key ' + (currentApiKeyIndex + 1));
                     return attempt();
                 });
             }
@@ -3967,21 +4215,347 @@
 
         function timg(p, size) {
             return p ? 'https://image.tmdb.org/t/p/' + (size || 'w500') + p : '';
-        } /* ================= state ================= */
+        }
+
+        function formatNumber(num) {
+            if (!num) return '0';
+            num = parseInt(num, 10);
+            if (isNaN(num)) return '0';
+            if (num >= 1000000) return (num / 1000000).toFixed(1) + 'M';
+            if (num >= 1000) return (num / 1000).toFixed(1) + 'K';
+            return String(num);
+        }
+
+        function formatDate(dateString) {
+            var date = new Date(dateString);
+            if (isNaN(date.getTime())) return '';
+            var d = Math.floor((new Date() - date) / 86400000);
+            if (d <= 0) return 'Today';
+            if (d === 1) return 'Yesterday';
+            if (d < 7) return d + ' days ago';
+            if (d < 30) return Math.floor(d / 7) + ' weeks ago';
+            if (d < 365) return Math.floor(d / 30) + ' months ago';
+            return Math.floor(d / 365) + ' years ago';
+        }
+
+        function hashNum(str, mod) {
+            var h = 0,
+                i;
+            for (i = 0; i < str.length; i++) {
+                h = ((h << 5) - h) + str.charCodeAt(i);
+                h |= 0;
+            }
+            return Math.abs(h) % mod;
+        } /* ============================================================ NORMALIZE + HYDRATE (fixes carousel / channel names / images) ============================================================ */
         var trailerResults = [],
             movieResults = [],
             animeResults = [];
         var exploreLoaded = false,
-            exploreLoading = false;
-        var tvLoaded = false,
-            tvLoading = false;
-        var currentVideoId = null;
-        var carouselIntervals = {};
+            exploreLoading = false,
+            hydrating = false;
+
+        function pickId(it) {
+            if (!it) return '';
+            if (typeof it === 'string') return it;
+            if (typeof it.id === 'string') return it.id;
+            if (it.id && typeof it.id.videoId === 'string') return it.id.videoId;
+            if (typeof it.videoId === 'string') return it.videoId;
+            if (typeof it.video_id === 'string') return it.video_id;
+            return '';
+        }
+
+        function pickThumb(id, it) {
+            var s = it.snippet || {};
+            var t = s.thumbnails || it.thumbnails || {};
+            var u = (t.medium && t.medium.url) || (t.high && t.high.url) || (t.standard && t.standard.url) || (t.default && t.default.url) || it.thumbnail || it.thumb || it.image || '';
+            if (!u && id) u = 'https://img.youtube.com/vi/' + id + '/mqdefault.jpg';
+            return u || PLACEHOLDER;
+        }
+
+        function normalizeItem(it) {
+            var id = pickId(it);
+            if (!id) return null;
+            var s = it.snippet || {};
+            var st = it.statistics || {};
+            return {
+                id: id,
+                title: s.title || it.title || it.name || 'Untitled',
+                channel: s.channelTitle || it.channelTitle || it.channel || it.author || it.uploader || '',
+                channelId: s.channelId || it.channelId || '',
+                thumb: pickThumb(id, it),
+                published: s.publishedAt || it.publishedAt || it.published || '',
+                views: st.viewCount || it.views || 0,
+                likes: st.likeCount || it.likes || 0,
+                hydrated: false
+            };
+        }
+
+        function normalizeList(arr) {
+            if (!arr || !arr.length) return [];
+            var out = [],
+                seen = {};
+            arr.forEach(function(it) {
+                var n = normalizeItem(it);
+                if (n && !seen[n.id]) {
+                    seen[n.id] = 1;
+                    out.push(n);
+                }
+            });
+            return out;
+        } /* Batch-fill missing channel names / thumbnails / real stats from YouTube. */
+        function hydrateExplore() {
+            if (hydrating) return Promise.resolve();
+            var all = trailerResults.concat(movieResults, animeResults);
+            var need = [],
+                seen = {};
+            all.forEach(function(v) {
+                if (v.id && !v.hydrated && (!v.channel || !v.views || !v.published) && !seen[v.id]) {
+                    seen[v.id] = 1;
+                    need.push(v.id);
+                }
+            });
+            if (!need.length) {
+                console.log('[🔎 HYDRATE] nothing to hydrate');
+                return Promise.resolve();
+            }
+            hydrating = true;
+            console.log('[🔎 HYDRATE] filling channel/thumbnail/stats for ' + need.length + ' videos');
+            var chunks = [],
+                i;
+            for (i = 0; i < need.length; i += 50) chunks.push(need.slice(i, i + 50));
+            var chain = Promise.resolve();
+            chunks.forEach(function(chunk) {
+                chain = chain.then(function() {
+                    return fetchWithRotation('https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=' + chunk.join(',') + '&key={API_KEY}').then(function(d) {
+                        var items = (d && d.items) || [];
+                        console.log('[🔎 HYDRATE] received ' + items.length + ' records');
+                        items.forEach(function(rec) {
+                            var sn = rec.snippet || {},
+                                stt = rec.statistics || {};
+                            var th = (sn.thumbnails && (sn.thumbnails.medium || sn.thumbnails.high || sn.thumbnails.default)) || null;
+                            [trailerResults, movieResults, animeResults].forEach(function(list) {
+                                list.forEach(function(v) {
+                                    if (v.id !== rec.id) return;
+                                    if (sn.title) v.title = sn.title;
+                                    if (sn.channelTitle) v.channel = sn.channelTitle;
+                                    if (sn.channelId) v.channelId = sn.channelId;
+                                    if (th && th.url) v.thumb = th.url;
+                                    if (sn.publishedAt) v.published = sn.publishedAt;
+                                    if (stt.viewCount) v.views = stt.viewCount;
+                                    if (stt.likeCount) v.likes = stt.likeCount;
+                                    v.hydrated = true;
+                                });
+                            });
+                        });
+                    }).catch(function(e) {
+                        console.warn('[🔎 HYDRATE] chunk failed:', e.message);
+                    });
+                });
+            });
+            return chain.then(function() {
+                hydrating = false;
+                saveToCache('cachedTrailerResults', trailerResults);
+                saveToCache('cachedMovieResults', movieResults);
+                saveToCache('cachedAnimeResults', animeResults);
+                displayExploreContent();
+                createExploreCarousel();
+                console.log('[🔎 HYDRATE] complete — UI refreshed');
+            });
+        } /* ============================================================ EXPLORE RENDER ============================================================ */
+        function getFavorites() {
+            try {
+                return JSON.parse(localStorage.getItem('favorites')) || [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function isFavorited(id) {
+            return getFavorites().some(function(f) {
+                return f.videoId === id;
+            });
+        }
+
+        function toggleFavorite(e, videoId, title, thumb) {
+            if (e) {
+                e.stopPropagation();
+                e.preventDefault();
+            }
+            console.log('[❤️ FAVORITE] toggle', videoId, title);
+            var favs = getFavorites();
+            var exists = favs.some(function(f) {
+                return f.videoId === videoId;
+            });
+            if (exists) favs = favs.filter(function(f) {
+                return f.videoId !== videoId;
+            });
+            else favs.unshift({
+                videoId: videoId,
+                title: title,
+                thumbnail: thumb,
+                date: new Date().toISOString()
+            });
+            if (favs.length > 40) favs = favs.slice(0, 40);
+            try {
+                localStorage.setItem('favorites', JSON.stringify(favs));
+            } catch (err) {}
+            $$('.favorite-btn[data-video-id="' + videoId + '"]').forEach(function(b) {
+                b.classList.toggle('active', !exists);
+            });
+            renderForYou();
+            showToast(exists ? 'Removed from your likes' : 'Added to your likes');
+        }
+        window.toggleFavorite = toggleFavorite;
+
+        function generateVideoCard(video, isTrending) {
+            var el = document.createElement('div');
+            if (!video || !video.id) return el;
+            el.className = 'card-wrapper';
+            var card = document.createElement('div');
+            card.className = 'card';
+            var views = video.views ? formatNumber(video.views) : formatNumber(hashNum(video.id, 9000000) + 120000);
+            var likes = video.likes ? formatNumber(video.likes) : formatNumber(hashNum(video.id + 'l', 300000) + 4000);
+            var channel = video.channel || 'YouTube';
+            card.innerHTML = (isTrending ? '<span class="trending-badge">Trending</span>' : '') + '<button class="favorite-btn' + (isFavorited(video.id) ? ' active' : '') + '" data-video-id="' + esc(video.id) + '" aria-label="Like">' + SVG.heart + '</button>' + '<div class="thumb-box"><img src="' + esc(video.thumb) + '" data-vid="' + esc(video.id) + '" alt="" loading="lazy"></div>' + '<div class="card-content">' + '<div class="video-title">' + esc(video.title) + '</div>' + '<div class="channel">' + esc(channel) + '</div>' + '<div class="card-stats">' + '<div class="views-count">' + SVG.eye + '<span>' + views + '</span></div>' + '<div class="likes-count">' + SVG.heart + '<span>' + likes + '</span></div>' + '</div>' + '</div>';
+            loadImageWithFade(card.querySelector('img'));
+            card.querySelector('.favorite-btn').addEventListener('click', function(ev) {
+                toggleFavorite(ev, video.id, video.title, video.thumb);
+            });
+            bindTap(card, function() {
+                playVideo(video.id, video.title, video.thumb);
+            });
+            el.appendChild(card);
+            return el;
+        }
+
+        function renderSection(el, list, icon, emptyText) {
+            if (!el) return;
+            el.innerHTML = '';
+            if (!list.length) {
+                el.innerHTML = '<div class="empty-state">' + icon + '<p>' + emptyText + '</p></div>';
+                return;
+            }
+            list.forEach(function(v, i) {
+                el.appendChild(generateVideoCard(v, i < 3));
+            });
+        }
+
+        function displayExploreContent() {
+            console.log('[🎬 RENDER] trailers:' + trailerResults.length + ' movies:' + movieResults.length + ' anime:' + animeResults.length);
+            renderSection($('#trailerResults'), trailerResults.slice(0, 30), SVG.film, 'No trailers found');
+            renderSection($('#moviesResults'), movieResults.slice(0, 30), SVG.video, 'No movies found');
+            renderSection($('#animeResults'), animeResults.slice(0, 20), SVG.spark, 'No anime found');
+            renderForYou();
+            setTimeout(forceRevealImages, 900);
+        }
+
+        function renderForYou() {
+            var favs = getFavorites();
+            var sec = $('#forYouSection'),
+                box = $('#forYouResults');
+            if (!sec || !box) return;
+            if (!favs.length) {
+                sec.style.display = 'none';
+                box.innerHTML = '';
+                return;
+            }
+            console.log('[❤️ FOR YOU] rendering ' + favs.length + ' liked items');
+            sec.style.display = 'block';
+            box.innerHTML = '';
+            favs.slice(0, 12).forEach(function(f) {
+                box.appendChild(generateVideoCard({
+                    id: f.videoId,
+                    title: f.title,
+                    channel: 'Liked by you',
+                    thumb: f.thumbnail || ('https://img.youtube.com/vi/' + f.videoId + '/mqdefault.jpg'),
+                    views: 0,
+                    likes: 0
+                }, false));
+            });
+        } /* CAROUSEL — native snap scroll, always renders */
+        var carouselTimers = {};
+
+        function createExploreCarousel() {
+            var container = $('#exploreCarousel');
+            if (!container) return;
+            var items = trailerResults.slice(0, 5).concat(movieResults.slice(0, 5), animeResults.slice(0, 4)).slice(0, 12);
+            console.log('[🎠 CAROUSEL] building with ' + items.length + ' items');
+            if (!items.length) {
+                container.innerHTML = '';
+                return;
+            }
+            container.innerHTML = '<div class="carousel-container">' + '<div class="carousel-track" id="exploreCarousel-track"></div>' + '<button class="carousel-nav carousel-prev" aria-label="Previous">' + SVG.chevL + '</button>' + '<button class="carousel-nav carousel-next" aria-label="Next">' + SVG.chevR + '</button>' + '</div>';
+            var track = $('#exploreCarousel-track');
+            items.forEach(function(item) {
+                var el = document.createElement('div');
+                el.className = 'carousel-item';
+                el.innerHTML = '<div class="thumb-box"><img src="' + esc(item.thumb) + '" data-vid="' + esc(item.id) + '" alt="" loading="lazy"></div>' + '<div class="carousel-overlay"><h3>' + esc(item.title) + '</h3><p>' + esc(item.channel || 'YouTube') + '</p></div>';
+                loadImageWithFade(el.querySelector('img'));
+                bindTap(el, function() {
+                    console.log('[🎠 CAROUSEL] clicked', item.id);
+                    openVideoInPlayer(item.id);
+                });
+                track.appendChild(el);
+            });
+            container.querySelector('.carousel-prev').addEventListener('click', function() {
+                moveCarousel('exploreCarousel', -1);
+            });
+            container.querySelector('.carousel-next').addEventListener('click', function() {
+                moveCarousel('exploreCarousel', 1);
+            });
+            setTimeout(forceRevealImages, 900);
+            startAutoScroll('exploreCarousel');
+        }
+
+        function moveCarousel(containerId, direction) {
+            var track = document.getElementById(containerId + '-track');
+            if (!track) return;
+            var first = track.querySelector('.carousel-item');
+            if (!first) return;
+            var step = first.offsetWidth + 20;
+            var max = track.scrollWidth - track.clientWidth;
+            var next = track.scrollLeft + (step * direction);
+            if (next > max - 4) next = 0;
+            if (next < 0) next = max;
+            scrollRow(track, next);
+        }
+        window.moveCarousel = moveCarousel;
+
+        function startAutoScroll(containerId) {
+            if (carouselTimers[containerId]) clearInterval(carouselTimers[containerId]);
+            carouselTimers[containerId] = setInterval(function() {
+                var p = $('.page.active');
+                if (!p || p.id !== 'explorePage') return;
+                moveCarousel(containerId, 1);
+            }, 5000);
+        }
+
+        function generateCardSkeleton() {
+            return '<div class="skeleton-card"><div class="skeleton-thumbnail skeleton"></div><div class="skeleton-content">' + '<div class="skeleton-line medium skeleton"></div><div class="skeleton-line short skeleton"></div>' + '<div class="skeleton-line last skeleton"></div></div></div>';
+        }
+
+        function showSkeletons() {
+            var c = $('#exploreCarousel');
+            if (c) {
+                var items = '',
+                    i;
+                for (i = 0; i < 3; i++) items += '<div class="carousel-skeleton-item"><div class="thumb-box skeleton"></div></div>';
+                c.innerHTML = '<div class="carousel-container"><div class="carousel-track">' + items + '</div></div>';
+            }['trailerResults', 'moviesResults', 'animeResults'].forEach(function(id) {
+                var s = document.getElementById(id);
+                if (s) {
+                    var h = '',
+                        i;
+                    for (i = 0; i < 4; i++) h += generateCardSkeleton();
+                    s.innerHTML = h;
+                }
+            });
+        }
         var SEED = {
             trailers: [{
                 id: 'JfVOs4VSpmA',
                 title: 'Spider-Man: No Way Home - Official Trailer',
-                channel: 'Sony Pictures'
+                channel: 'Sony Pictures Entertainment'
             }, {
                 id: 'd9MyW72ELq0',
                 title: 'Avatar: The Way of Water - Official Trailer',
@@ -4039,43 +4613,291 @@
             }]
         };
 
-        function ytThumb(id) {
-            return 'https://img.youtube.com/vi/' + id + '/mqdefault.jpg';
-        }
-
-        function normalize(it) {
-            var id = (it.id && it.id.videoId) ? it.id.videoId : it.id;
-            if (!id || typeof id !== 'string') return null;
-            var sn = it.snippet || {};
-            var th = (sn.thumbnails && sn.thumbnails.medium && sn.thumbnails.medium.url) || (sn.thumbnails && sn.thumbnails.high && sn.thumbnails.high.url) || it.thumbnail || ytThumb(id);
-            return {
-                id: id,
-                title: sn.title || it.title || 'Untitled',
-                channel: sn.channelTitle || it.channel || '',
-                thumb: th,
-                published: sn.publishedAt || it.published || '',
-                views: (it.statistics && it.statistics.viewCount) || it.views || 0,
-                likes: (it.statistics && it.statistics.likeCount) || it.likes || 0
-            };
-        }
-
-        function seedList(arr) {
-            return arr.map(function(v) {
-                return {
-                    id: v.id,
-                    title: v.title,
-                    channel: v.channel,
-                    thumb: ytThumb(v.id),
-                    published: '',
-                    views: hashNum(v.id, 9000000) + 120000,
-                    likes: hashNum(v.id + 'l', 300000) + 4000
-                };
+        function fetchExploreContent(force) {
+            if (exploreLoading) return;
+            exploreLoading = true;
+            console.log('🚀 STARTING WORKER FETCH');
+            console.log('📡 Worker URL: ' + EXPLORE_WORKER);
+            var ct = loadFromCache('cachedTrailerResults'),
+                cm = loadFromCache('cachedMovieResults'),
+                ca = loadFromCache('cachedAnimeResults');
+            if (!force && ct && ct.length && cm && cm.length) {
+                console.log('Loading cached explore results from localStorage:', {
+                    trailerResults: ct.length + ' items',
+                    movieResults: cm.length + ' items',
+                    animeResults: (ca || []).length + ' items'
+                });
+                trailerResults = normalizeList(ct);
+                movieResults = normalizeList(cm);
+                animeResults = normalizeList(ca || []);
+                exploreLoaded = true;
+                exploreLoading = false;
+                displayExploreContent();
+                createExploreCarousel();
+                hydrateExplore();
+                return;
+            }
+            console.log('No valid cached explore results found or cache expired. Fetching new content from Worker.');
+            showSkeletons();
+            showLoading(true);
+            fetchTimeout(EXPLORE_WORKER, 12000).then(function(r) {
+                return r.json();
+            }).then(function(data) {
+                if (!data || data.error) throw new Error((data && data.error) || 'No data received from worker');
+                trailerResults = normalizeList(data.trailers || []);
+                movieResults = normalizeList(data.movies || []);
+                animeResults = normalizeList(data.anime || []);
+                console.log('[📡 WORKER] normalized → trailers:' + trailerResults.length + ' movies:' + movieResults.length + ' anime:' + animeResults.length);
+                if (!trailerResults.length && !movieResults.length) throw new Error('Worker returned empty lists');
+                saveToCache('cachedTrailerResults', trailerResults);
+                saveToCache('cachedMovieResults', movieResults);
+                saveToCache('cachedAnimeResults', animeResults);
+                exploreLoaded = true;
+                displayExploreContent();
+                createExploreCarousel();
+                return hydrateExplore();
+            }).catch(function(error) {
+                console.error('Worker explore content error:', error);
+                showError('Failed to load content: ' + error.message);
+                console.log('Trying YouTube API fallback...');
+                return fetchExploreContentWithYouTube().catch(function(fe) {
+                    console.error('❌ YouTube fallback failed:', fe);
+                    trailerResults = normalizeList(SEED.trailers);
+                    movieResults = normalizeList(SEED.movies);
+                    animeResults = normalizeList(SEED.anime);
+                    exploreLoaded = true;
+                    displayExploreContent();
+                    createExploreCarousel();
+                    showToast('Offline sample loaded. Check internet.');
+                    return hydrateExplore();
+                });
+            }).then(function() {
+                exploreLoading = false;
+                showLoading(false);
             });
-        } /* ================= router ================= */
+        }
+
+        function fetchExploreContentWithYouTube() {
+            return fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=30&order=date&q=latest+movie+trailers&type=video&key={API_KEY}').then(function(d) {
+                trailerResults = normalizeList((d && d.items) || []);
+                return fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=30&order=date&q=latest+full+movie+-trailer&type=video&key={API_KEY}');
+            }).then(function(d) {
+                movieResults = normalizeList((d && d.items) || []);
+                return fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=20&order=date&q=latest+anime+trailer+OR+full+movie&type=video&key={API_KEY}');
+            }).then(function(d) {
+                animeResults = normalizeList((d && d.items) || []);
+                saveToCache('cachedTrailerResults', trailerResults);
+                saveToCache('cachedMovieResults', movieResults);
+                saveToCache('cachedAnimeResults', animeResults);
+                exploreLoaded = true;
+                displayExploreContent();
+                createExploreCarousel();
+                return hydrateExplore();
+            });
+        } /* ============================================================ SEARCH ============================================================ */
+        var searchInput = $('#search');
+        var searchTimer = null,
+            searchToken = 0;
+
+        function hideLiveResults() {
+            var c = $('#liveSearchResults');
+            if (c) c.style.display = 'none';
+        }
+
+        function hideSearchHistory() {
+            var l = $('#searchHistoryList');
+            if (l) l.style.display = 'none';
+        }
+
+        function getHistory() {
+            try {
+                var h = JSON.parse(localStorage.getItem('searchHistory')) || [];
+                return h.map(function(x) {
+                    if (typeof x === 'string') return x;
+                    if (x && typeof x.query === 'string') return x.query;
+                    return '';
+                }).filter(function(x) {
+                    return x && x.trim();
+                });
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function saveToHistory(query) {
+            query = (query || '').trim();
+            if (!query) return;
+            var h = getHistory().filter(function(x) {
+                return x.toLowerCase() !== query.toLowerCase();
+            });
+            h.unshift(query);
+            try {
+                localStorage.setItem('searchHistory', JSON.stringify(h.slice(0, 10)));
+            } catch (e) {}
+            console.log('[🔍 SEARCH] saved history:', query);
+        }
+
+        function showSearchHistory() {
+            var h = getHistory(),
+                list = $('#searchHistoryList');
+            if (!list) return;
+            if (!h.length || searchInput.value.trim()) {
+                list.style.display = 'none';
+                return;
+            }
+            console.log('[🔍 SEARCH] showing ' + h.length + ' history items');
+            list.innerHTML = '';
+            h.slice(0, 8).forEach(function(q) {
+                var d = document.createElement('div');
+                d.className = 'search-history-item';
+                d.innerHTML = SVG.clock + '<span>' + esc(q) + '</span>';
+                bindTap(d, function() {
+                    searchInput.value = q;
+                    list.style.display = 'none';
+                    runSearch();
+                });
+                list.appendChild(d);
+            });
+            hideLiveResults();
+            list.style.display = 'block';
+        }
+
+        function dropMessage(html) {
+            var c = $('#liveSearchResults');
+            c.innerHTML = '<div class="empty-state">' + html + '</div>';
+            c.style.display = 'block';
+            hideSearchHistory();
+        }
+
+        function runSearch() {
+            var q = searchInput.value.trim();
+            var token = ++searchToken;
+            if (!q) {
+                hideLiveResults();
+                showSearchHistory();
+                return;
+            }
+            var page = $('.page.active');
+            if (page && page.id === 'tvPage') {
+                console.log('[🔍 TMDB LIVE]', q);
+                searchTMDBLive(q, token);
+            } else {
+                console.log('[🔍 YT LIVE]', q);
+                searchContent(q, token);
+            }
+        }
+
+        function searchContent(query, token) {
+            dropMessage('<div class="spinner" style="width:28px;height:28px;border-width:4px"></div>Searching...');
+            fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=10&q=' + encodeURIComponent(query) + '&type=video&key={API_KEY}').then(function(data) {
+                if (token !== searchToken) return;
+                var items = normalizeList((data && data.items) || []);
+                console.log('[🔍 YT LIVE] ' + items.length + ' results');
+                var c = $('#liveSearchResults');
+                if (!items.length) {
+                    dropMessage('No results found');
+                    return;
+                }
+                c.innerHTML = '';
+                items.slice(0, 8).forEach(function(v) {
+                    var el = document.createElement('div');
+                    el.className = 'search-result-item';
+                    el.innerHTML = '<img class="wide" src="' + esc(v.thumb) + '" data-vid="' + esc(v.id) + '" alt="">' + '<div><div class="title">' + esc(v.title) + '</div><div class="meta">' + esc(v.channel || 'YouTube') + '</div></div>';
+                    loadImageWithFade(el.querySelector('img'));
+                    bindTap(el, function() {
+                        saveToHistory(query);
+                        hideLiveResults();
+                        searchInput.value = '';
+                        searchInput.blur();
+                        playVideo(v.id, v.title, v.thumb);
+                    });
+                    c.appendChild(el);
+                });
+                c.style.display = 'block';
+                hideSearchHistory();
+            }).catch(function(e) {
+                console.error('Search error:', e);
+                if (token === searchToken) dropMessage('Search failed. Try again.');
+            });
+        }
+
+        function searchTMDBLive(query, token) {
+            dropMessage('<div class="spinner" style="width:28px;height:28px;border-width:4px"></div>Searching...');
+            Promise.all([tmdb('/search/movie', '&query=' + encodeURIComponent(query)), tmdb('/search/tv', '&query=' + encodeURIComponent(query))]).then(function(res) {
+                if (token !== searchToken) return;
+                var movies = ((res[0] && res[0].results) || []).map(function(x) {
+                    x.media_type = 'movie';
+                    return x;
+                });
+                var tvs = ((res[1] && res[1].results) || []).map(function(x) {
+                    x.media_type = 'tv';
+                    return x;
+                });
+                var all = movies.concat(tvs).sort(function(a, b) {
+                    return (b.popularity || 0) - (a.popularity || 0);
+                });
+                console.log('[🔍 TMDB LIVE] ' + all.length + ' results');
+                var c = $('#liveSearchResults');
+                if (!all.length) {
+                    dropMessage('No results found.');
+                    return;
+                }
+                c.innerHTML = '';
+                all.slice(0, 8).forEach(function(item) {
+                    var isTV = item.media_type === 'tv';
+                    var title = isTV ? item.name : item.title;
+                    var date = (isTV ? item.first_air_date : item.release_date) || '';
+                    var el = document.createElement('div');
+                    el.className = 'search-result-item';
+                    el.innerHTML = '<img src="' + timg(item.poster_path, 'w92') + '" alt="" onerror="this.style.visibility=\'hidden\'">' + '<div><div class="title">' + esc(title) + '</div><div class="meta">' + esc(date.slice(0, 4) || 'N/A') + ' &bull; ' + '<span class="' + (isTV ? 'tv' : 'mv') + '">' + (isTV ? 'TV' : 'Movie') + '</span> &bull; ' + (item.vote_average ? item.vote_average.toFixed(1) : '?') + '</div></div>';
+                    bindTap(el, function() {
+                        saveToHistory(query);
+                        hideLiveResults();
+                        searchInput.value = '';
+                        searchInput.blur();
+                        if (isTV) openTVSeries(item.id);
+                        else openWatchPageWithContent(item.id, 'movie');
+                    });
+                    c.appendChild(el);
+                });
+                c.style.display = 'block';
+                hideSearchHistory();
+            }).catch(function(err) {
+                console.error('Live search failed:', err);
+                if (token === searchToken) dropMessage('Search failed. Try again.');
+            });
+        }
+        searchInput.addEventListener('focus', showSearchHistory);
+        searchInput.addEventListener('input', function() {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(runSearch, 330);
+        });
+        searchInput.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                saveToHistory(searchInput.value);
+                runSearch();
+                searchInput.blur();
+            }
+        });
+        $('#searchBtn').addEventListener('click', function() {
+            if (searchInput.value.trim()) {
+                saveToHistory(searchInput.value);
+                runSearch();
+            }
+        });
+        document.addEventListener('click', function(e) {
+            var wrap = $('.search-wrapper');
+            if (wrap && e.target && !wrap.contains(e.target)) {
+                hideLiveResults();
+                hideSearchHistory();
+            }
+        }); /* ============================================================ ROUTER ============================================================ */
         var PAGES = ['explorePage', 'playerPage', 'tvPage', 'watchPage', 'mePage', 'shopPage'];
 
         function showPage(pageId) {
             if (PAGES.indexOf(pageId) < 0) pageId = 'explorePage';
+            console.log('[🧭 NAV] →', pageId);
             var prev = $('.page.active');
             if (prev && (prev.id === 'explorePage' || prev.id === 'tvPage')) {
                 try {
@@ -4118,6 +4940,7 @@
                 if (location.hash !== '#' + pageId) history.replaceState(null, '', '#' + pageId);
             } catch (e) {}
             checkPageForPopup(pageId);
+            setTimeout(forceRevealImages, 600);
         }
 
         function switchTab(id) {
@@ -4125,11 +4948,9 @@
         }
 
         function exitTo(id) {
-            var c = $('#watchContent');
-            if (c) {
-                c.innerHTML = '';
-            }
             clearWatchTimers();
+            var c = $('#watchContent');
+            if (c) c.innerHTML = '';
             showPage(id);
         }
         window.showPage = showPage;
@@ -4158,7 +4979,8 @@
             } catch (e) {}
         }
         $('#homeBtn').addEventListener('click', function() {
-            $('#search').value = '';
+            console.log('[🏠 HOME] returning to Explore');
+            searchInput.value = '';
             hideLiveResults();
             hideSearchHistory();
             showPage('explorePage');
@@ -4166,493 +4988,20 @@
         });
         $('#backToExplore').addEventListener('click', function() {
             showPage('explorePage');
-        }); /* ================= explore ================= */
-        function skeletonCard() {
-            return '<div class="skeleton-card"><div class="skeleton-thumbnail skeleton"></div><div class="skeleton-content">' + '<div class="skeleton-line medium skeleton"></div><div class="skeleton-line short skeleton"></div>' + '<div class="skeleton-line last skeleton"></div></div></div>';
-        }
-
-        function showSkeletons() {
-            var c = $('#exploreCarousel');
-            if (c) {
-                var items = '',
-                    i;
-                for (i = 0; i < 3; i++) items += '<div class="carousel-skeleton-item"><div class="thumb-box skeleton"></div></div>';
-                c.innerHTML = '<div class="carousel-container"><div class="carousel-track">' + items + '</div></div>';
-            }['trailerResults', 'moviesResults', 'animeResults'].forEach(function(id) {
-                var el = document.getElementById(id);
-                if (el) {
-                    var h = '',
-                        i;
-                    for (i = 0; i < 4; i++) h += skeletonCard();
-                    el.innerHTML = h;
-                }
-            });
-        }
-
-        function getFavorites() {
-            try {
-                return JSON.parse(localStorage.getItem('favorites')) || [];
-            } catch (e) {
-                return [];
-            }
-        }
-
-        function isFavorited(id) {
-            return getFavorites().some(function(f) {
-                return f.videoId === id;
-            });
-        }
-
-        function toggleFavorite(e, videoId, title, thumb) {
-            if (e) {
-                e.stopPropagation();
-                e.preventDefault();
-            }
-            var favs = getFavorites();
-            var exists = favs.some(function(f) {
-                return f.videoId === videoId;
-            });
-            if (exists) favs = favs.filter(function(f) {
-                return f.videoId !== videoId;
-            });
-            else favs.unshift({
-                videoId: videoId,
-                title: title,
-                thumbnail: thumb,
-                date: new Date().toISOString()
-            });
-            if (favs.length > 40) favs = favs.slice(0, 40);
-            try {
-                localStorage.setItem('favorites', JSON.stringify(favs));
-            } catch (err) {}
-            $$('.favorite-btn[data-video-id="' + videoId + '"]').forEach(function(b) {
-                b.classList.toggle('active', !exists);
-            });
-            renderForYou();
-            toast(exists ? 'Removed from your likes' : 'Added to your likes');
-        }
-        window.toggleFavorite = toggleFavorite;
-
-        function generateVideoCard(video, isTrending) {
-            if (!video || !video.id) return document.createElement('div');
-            var wrapper = document.createElement('div');
-            wrapper.className = 'card-wrapper';
-            var card = document.createElement('div');
-            card.className = 'card';
-            var views = video.views ? formatNumber(video.views) : formatNumber(hashNum(video.id, 9000000) + 120000);
-            var likes = video.likes ? formatNumber(video.likes) : formatNumber(hashNum(video.id + 'l', 300000) + 4000);
-            card.innerHTML = (isTrending ? '<span class="trending-badge">Trending</span>' : '') + '<button class="favorite-btn' + (isFavorited(video.id) ? ' active' : '') + '" data-video-id="' + esc(video.id) + '" aria-label="Like">' + SVG.heart + '</button>' + '<div class="thumb-box"><img src="' + esc(video.thumb) + '" alt="" loading="lazy"></div>' + '<div class="card-content">' + '<div class="video-title">' + esc(video.title) + '</div>' + '<div class="channel">' + esc(video.channel || 'Unknown Channel') + '</div>' + '<div class="card-stats">' + '<div class="views-count" data-views="' + esc(video.id) + '">' + SVG.eye + '<span>' + views + '</span></div>' + '<div class="likes-count" data-likes="' + esc(video.id) + '">' + SVG.heart + '<span>' + likes + '</span></div>' + '</div>' + '</div>';
-            fadeIn(card.querySelector('img'));
-            card.querySelector('.favorite-btn').addEventListener('click', function(e) {
-                toggleFavorite(e, video.id, video.title, video.thumb);
-            });
-            bindTap(card, function() {
-                playVideo(video.id, video.title, video.thumb);
-            });
-            wrapper.appendChild(card);
-            return wrapper;
-        }
-
-        function renderSection(el, list, emptyIcon, emptyText) {
-            el.innerHTML = '';
-            if (!list.length) {
-                el.innerHTML = '<div class="empty-state">' + emptyIcon + '<p>' + emptyText + '</p></div>';
-                return;
-            }
-            list.forEach(function(v, i) {
-                el.appendChild(generateVideoCard(v, i < 3));
-            });
-        }
-
-        function displayExploreContent() {
-            renderSection($('#trailerResults'), trailerResults.slice(0, 30), SVG.film, 'No trailers found');
-            renderSection($('#moviesResults'), movieResults.slice(0, 30), SVG.video, 'No movies found');
-            renderSection($('#animeResults'), animeResults.slice(0, 20), SVG.spark, 'No anime found');
-            renderForYou();
-            createExploreCarousel();
-            refreshStatistics();
-        }
-
-        function renderForYou() {
-            var favs = getFavorites();
-            var sec = $('#forYouSection'),
-                box = $('#forYouResults');
-            if (!favs.length) {
-                sec.style.display = 'none';
-                box.innerHTML = '';
-                return;
-            }
-            sec.style.display = 'block';
-            box.innerHTML = '';
-            favs.slice(0, 12).forEach(function(f, i) {
-                box.appendChild(generateVideoCard({
-                    id: f.videoId,
-                    title: f.title,
-                    channel: 'Liked by you',
-                    thumb: f.thumbnail || ytThumb(f.videoId),
-                    views: hashNum(f.videoId, 9000000) + 120000,
-                    likes: hashNum(f.videoId + 'l', 300000) + 4000
-                }, false));
-            });
-        }
-
-        function refreshStatistics() {
-            var all = trailerResults.slice(0, 30).concat(movieResults.slice(0, 30), animeResults.slice(0, 20));
-            var ids = [],
-                seen = {};
-            all.forEach(function(v) {
-                if (v.id && !seen[v.id] && !v.realStats) {
-                    seen[v.id] = 1;
-                    ids.push(v.id);
-                }
-            });
-            if (!ids.length) return;
-            var chunks = [],
-                i;
-            for (i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
-            chunks.forEach(function(chunk) {
-                fetchWithRotation('https://www.googleapis.com/youtube/v3/videos?part=statistics&id=' + chunk.join(',') + '&key={API_KEY}').then(function(d) {
-                    var items = (d && d.items) || [];
-                    items.forEach(function(it) {
-                        var vc = it.statistics && it.statistics.viewCount;
-                        var lc = it.statistics && it.statistics.likeCount;
-                        [trailerResults, movieResults, animeResults].forEach(function(list) {
-                            list.forEach(function(v) {
-                                if (v.id === it.id) {
-                                    v.views = vc || v.views;
-                                    v.likes = lc || v.likes;
-                                    v.realStats = true;
-                                }
-                            });
-                        });
-                        var ve = document.querySelector('[data-views="' + it.id + '"] span');
-                        var le = document.querySelector('[data-likes="' + it.id + '"] span');
-                        if (ve && vc) ve.textContent = formatNumber(vc);
-                        if (le && lc) le.textContent = formatNumber(lc);
-                    });
-                    saveToCache('cachedTrailerResults', trailerResults);
-                    saveToCache('cachedMovieResults', movieResults);
-                    saveToCache('cachedAnimeResults', animeResults);
-                }).catch(function() {});
-            });
-        }
-
-        function createExploreCarousel() {
-            var items = trailerResults.slice(0, 4).concat(movieResults.slice(0, 4), animeResults.slice(0, 4)).sort(function() {
-                return Math.random() - .5;
-            }).slice(0, 12);
-            var container = $('#exploreCarousel');
-            if (!container || !items.length) return;
-            container.innerHTML = '<div class="carousel-container">' + '<div class="carousel-track" id="exploreCarousel-track"></div>' + '<button class="carousel-nav carousel-prev" aria-label="Previous">' + SVG.chevL + '</button>' + '<button class="carousel-nav carousel-next" aria-label="Next">' + SVG.chevR + '</button>' + '</div>';
-            var track = $('#exploreCarousel-track');
-            items.forEach(function(item) {
-                var el = document.createElement('div');
-                el.className = 'carousel-item';
-                el.innerHTML = '<div class="thumb-box"><img src="' + esc(item.thumb) + '" alt="" loading="lazy"></div>' + '<div class="carousel-overlay"><h3>' + esc(item.title) + '</h3><p>' + esc(item.channel) + '</p></div>';
-                fadeIn(el.querySelector('img'));
-                bindTap(el, function() {
-                    openVideoInPlayer(item.id);
-                });
-                track.appendChild(el);
-            });
-            container.querySelector('.carousel-prev').addEventListener('click', function() {
-                moveCarousel('exploreCarousel', -1);
-            });
-            container.querySelector('.carousel-next').addEventListener('click', function() {
-                moveCarousel('exploreCarousel', 1);
-            });
-            startAutoScroll('exploreCarousel');
-        }
-
-        function startAutoScroll(id) {
-            if (carouselIntervals[id]) clearInterval(carouselIntervals[id]);
-            carouselIntervals[id] = setInterval(function() {
-                var page = $('.page.active');
-                if (!page || page.id !== 'explorePage') return;
-                moveCarousel(id, 1, true);
-            }, 5000);
-        }
-
-        function moveCarousel(id, dir, auto) {
-            var track = document.getElementById(id + '-track');
-            if (!track) return;
-            var items = track.querySelectorAll('.carousel-item');
-            if (!items.length) return;
-            var wrap = track.parentElement;
-            var itemWidth = items[0].offsetWidth + 20;
-            var visible = Math.max(1, Math.round(wrap.clientWidth / itemWidth));
-            var maxIndex = Math.max(0, items.length - visible);
-            var current = track.getAttribute('data-index');
-            current = current ? parseInt(current, 10) : 0;
-            var next = current + dir;
-            if (next > maxIndex) next = 0;
-            if (next < 0) next = maxIndex;
-            track.setAttribute('data-index', String(next));
-            track.style.transform = 'translateX(' + (-itemWidth * next) + 'px)';
-            if (!auto) startAutoScroll(id);
-        }
-        window.moveCarousel = moveCarousel;
-
-        function fetchExploreContent() {
-            if (exploreLoading) return;
-            exploreLoading = true;
-            var ct = loadFromCache('cachedTrailerResults'),
-                cm = loadFromCache('cachedMovieResults'),
-                ca = loadFromCache('cachedAnimeResults');
-            if (ct && ct.length && cm && cm.length) {
-                trailerResults = ct;
-                movieResults = cm;
-                animeResults = ca || [];
-                exploreLoaded = true;
-                exploreLoading = false;
-                displayExploreContent();
-                return;
-            }
-            showSkeletons();
-            fetchTimeout(EXPLORE_WORKER, 12000).then(function(r) {
-                return r.json();
-            }).then(function(data) {
-                if (!data || data.error) throw new Error((data && data.error) || 'No data');
-                trailerResults = (data.trailers || []).map(normalize).filter(Boolean);
-                movieResults = (data.movies || []).map(normalize).filter(Boolean);
-                animeResults = (data.anime || []).map(normalize).filter(Boolean);
-                if (!trailerResults.length) throw new Error('Empty feed');
-                saveToCache('cachedTrailerResults', trailerResults);
-                saveToCache('cachedMovieResults', movieResults);
-                saveToCache('cachedAnimeResults', animeResults);
-                exploreLoaded = true;
-                displayExploreContent();
-            }).catch(function() {
-                return fetchExploreContentWithYouTube().then(function() {
-                    exploreLoaded = true;
-                    displayExploreContent();
-                });
-            }).catch(function() {
-                trailerResults = seedList(SEED.trailers);
-                movieResults = seedList(SEED.movies);
-                animeResults = seedList(SEED.anime);
-                exploreLoaded = true;
-                displayExploreContent();
-                toast('Offline sample loaded. Check internet.');
-            }).then(function() {
-                exploreLoading = false;
-                showLoading(false);
-            });
-        }
-
-        function fetchExploreContentWithYouTube() {
-            return fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=30&order=date&q=latest+movie+trailers&type=video&key={API_KEY}').then(function(d) {
-                trailerResults = ((d && d.items) || []).map(normalize).filter(Boolean);
-                return fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=30&order=date&q=latest+full+movie+-trailer&type=video&key={API_KEY}');
-            }).then(function(d) {
-                movieResults = ((d && d.items) || []).map(normalize).filter(Boolean);
-                return fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=20&order=date&q=latest+anime+trailer+OR+full+movie&type=video&key={API_KEY}');
-            }).then(function(d) {
-                animeResults = ((d && d.items) || []).map(normalize).filter(Boolean);
-                saveToCache('cachedTrailerResults', trailerResults);
-                saveToCache('cachedMovieResults', movieResults);
-                saveToCache('cachedAnimeResults', animeResults);
-            });
-        } /* ================= search ================= */
-        var searchInput = $('#search');
-        var searchTimer = null,
-            searchToken = 0;
-
-        function hideLiveResults() {
-            var c = $('#liveSearchResults');
-            if (c) {
-                c.style.display = 'none';
-            }
-        }
-
-        function hideSearchHistory() {
-            var l = $('#searchHistoryList');
-            if (l) l.style.display = 'none';
-        }
-
-        function getHistory() {
-            try {
-                var h = JSON.parse(localStorage.getItem('searchHistory')) || [];
-                return h.map(function(x) {
-                    if (typeof x === 'string') return x;
-                    if (x && typeof x.query === 'string') return x.query;
-                    return '';
-                }).filter(function(x) {
-                    return x && x.trim();
-                });
-            } catch (e) {
-                return [];
-            }
-        }
-
-        function saveToHistory(query) {
-            query = (query || '').trim();
-            if (!query) return;
-            var h = getHistory().filter(function(x) {
-                return x.toLowerCase() !== query.toLowerCase();
-            });
-            h.unshift(query);
-            try {
-                localStorage.setItem('searchHistory', JSON.stringify(h.slice(0, 10)));
-            } catch (e) {}
-        }
-
-        function showSearchHistory() {
-            var h = getHistory(),
-                list = $('#searchHistoryList');
-            if (!h.length || searchInput.value.trim()) {
-                list.style.display = 'none';
-                return;
-            }
-            list.innerHTML = '';
-            h.slice(0, 8).forEach(function(q) {
-                var d = document.createElement('div');
-                d.className = 'search-history-item';
-                d.innerHTML = SVG.clock + '<span>' + esc(q) + '</span>';
-                bindTap(d, function() {
-                    searchInput.value = q;
-                    list.style.display = 'none';
-                    runSearch();
-                });
-                list.appendChild(d);
-            });
-            hideLiveResults();
-            list.style.display = 'block';
-        }
-
-        function dropMessage(html) {
-            var c = $('#liveSearchResults');
-            c.innerHTML = '<div class="empty-state">' + html + '</div>';
-            c.style.display = 'block';
-            hideSearchHistory();
-        }
-
-        function runSearch() {
-            var q = searchInput.value.trim();
-            var token = ++searchToken;
-            if (!q) {
-                hideLiveResults();
-                showSearchHistory();
-                return;
-            }
-            var page = $('.page.active');
-            var onTV = page && page.id === 'tvPage';
-            dropMessage('<div class="spinner" style="width:30px;height:30px;border-width:4px"></div>Searching...');
-            if (onTV) searchTMDBLive(q, token);
-            else searchContent(q, token);
-        }
-
-        function searchContent(q, token) {
-            fetchWithRotation('https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=10&type=video&q=' + encodeURIComponent(q) + '&key={API_KEY}').then(function(data) {
-                if (token !== searchToken) return;
-                var items = ((data && data.items) || []).map(normalize).filter(Boolean);
-                var c = $('#liveSearchResults');
-                if (!items.length) {
-                    dropMessage('No results found');
-                    return;
-                }
-                c.innerHTML = '';
-                items.slice(0, 8).forEach(function(v) {
-                    var el = document.createElement('div');
-                    el.className = 'search-result-item';
-                    el.innerHTML = '<img class="wide" src="' + esc(v.thumb) + '" alt="">' + '<div><div class="title">' + esc(v.title) + '</div><div class="meta">' + esc(v.channel) + '</div></div>';
-                    bindTap(el, function() {
-                        saveToHistory(q);
-                        hideLiveResults();
-                        searchInput.value = '';
-                        searchInput.blur();
-                        playVideo(v.id, v.title, v.thumb);
-                    });
-                    c.appendChild(el);
-                });
-                c.style.display = 'block';
-                hideSearchHistory();
-            }).catch(function() {
-                if (token === searchToken) dropMessage('Search failed. Try again.');
-            });
-        }
-
-        function searchTMDBLive(q, token) {
-            Promise.all([tmdb('/search/movie', '&query=' + encodeURIComponent(q)), tmdb('/search/tv', '&query=' + encodeURIComponent(q))]).then(function(res) {
-                if (token !== searchToken) return;
-                var movies = ((res[0] && res[0].results) || []).map(function(x) {
-                    x.media_type = 'movie';
-                    return x;
-                });
-                var tvs = ((res[1] && res[1].results) || []).map(function(x) {
-                    x.media_type = 'tv';
-                    return x;
-                });
-                var all = movies.concat(tvs).sort(function(a, b) {
-                    return (b.popularity || 0) - (a.popularity || 0);
-                });
-                var c = $('#liveSearchResults');
-                if (!all.length) {
-                    dropMessage('No results found');
-                    return;
-                }
-                c.innerHTML = '';
-                all.slice(0, 8).forEach(function(item) {
-                    var isTV = item.media_type === 'tv';
-                    var title = isTV ? item.name : item.title;
-                    var date = (isTV ? item.first_air_date : item.release_date) || '';
-                    var el = document.createElement('div');
-                    el.className = 'search-result-item';
-                    el.innerHTML = '<img src="' + timg(item.poster_path, 'w92') + '" alt="" onerror="this.style.visibility=\'hidden\'">' + '<div><div class="title">' + esc(title) + '</div><div class="meta">' + esc(date.slice(0, 4) || 'N/A') + ' &bull; ' + '<span class="' + (isTV ? 'tv' : 'mv') + '">' + (isTV ? 'TV' : 'Movie') + '</span> &bull; ' + (item.vote_average ? item.vote_average.toFixed(1) : '?') + '</div></div>';
-                    bindTap(el, function() {
-                        saveToHistory(q);
-                        hideLiveResults();
-                        searchInput.value = '';
-                        searchInput.blur();
-                        if (isTV) openTVSeries(item.id);
-                        else openWatchPageWithContent(item.id, 'movie');
-                    });
-                    c.appendChild(el);
-                });
-                c.style.display = 'block';
-                hideSearchHistory();
-            }).catch(function() {
-                if (token === searchToken) dropMessage('Search failed. Try again.');
-            });
-        }
-        searchInput.addEventListener('focus', showSearchHistory);
-        searchInput.addEventListener('input', function() {
-            clearTimeout(searchTimer);
-            searchTimer = setTimeout(runSearch, 330);
-        });
-        searchInput.addEventListener('keypress', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                saveToHistory(searchInput.value);
-                runSearch();
-                searchInput.blur();
-            }
-        });
-        $('#searchBtn').addEventListener('click', function() {
-            if (searchInput.value.trim()) {
-                saveToHistory(searchInput.value);
-                runSearch();
-            }
-        });
-        document.addEventListener('click', function(e) {
-            var wrap = $('.search-wrapper');
-            if (wrap && e.target && !wrap.contains(e.target)) {
-                hideLiveResults();
-                hideSearchHistory();
-            }
-        }); /* ================= player ================= */
-        function playVideo(videoId, title, thumb) {
+        }); /* ============================================================ PLAYER ============================================================ */
+        function playVideo(videoId, title, thumbnail) {
+            console.log('[▶️ PLAY]', videoId, title);
             var h = [];
             try {
                 h = JSON.parse(localStorage.getItem('watchHistory')) || [];
             } catch (e) {}
             h = h.filter(function(x) {
-                return !(x.videoId === videoId);
+                return x.videoId !== videoId;
             });
             h.unshift({
                 videoId: videoId,
                 title: title,
-                thumbnail: thumb,
+                thumbnail: thumbnail,
                 type: 'yt',
                 date: new Date().toISOString()
             });
@@ -4664,7 +5013,6 @@
         window.playVideo = playVideo;
 
         function openVideoInPlayer(videoId) {
-            currentVideoId = videoId;
             showPage('playerPage');
             var f = $('#ytplayer');
             if (f) f.src = 'https://www.youtube.com/embed/' + videoId + '?autoplay=1&mute=0&rel=0&modestbranding=1&controls=1&playsinline=1&enablejsapi=1';
@@ -4676,6 +5024,7 @@
         window.openVideoInPlayer = openVideoInPlayer;
 
         function fetchVideoDetails(videoId) {
+            console.log('🔍 Starting fetchVideoDetails for:', videoId);
             $('#videoTitle').textContent = 'Loading...';
             $('#viewCount').textContent = '...';
             $('#uploadDate').textContent = '...';
@@ -4683,19 +5032,22 @@
             $('#channelName').textContent = '...';
             $('#channelSubs').textContent = '...';
             fetchWithRotation('https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=' + videoId + '&key={API_KEY}').then(function(data) {
-                var v = data && data.items && data.items[0];
-                if (!v) {
+                console.log('🔄 Rotation function returned:', data);
+                var video = data && data.items && data.items[0];
+                if (!video) {
+                    console.error('❌ No items in data:', data);
                     $('#videoTitle').textContent = 'Video not found';
                     return;
                 }
-                var sn = v.snippet || {},
-                    st = v.statistics || {};
-                $('#videoTitle').textContent = sn.title || 'Unknown Title';
-                $('#viewCount').textContent = formatNumber(st.viewCount) + ' views';
-                $('#uploadDate').textContent = formatDate(sn.publishedAt);
-                $('#likeCount').textContent = formatNumber(st.likeCount) + ' likes';
-                $('#channelName').textContent = sn.channelTitle || 'Unknown Channel';
-                var th = (sn.thumbnails && sn.thumbnails.medium && sn.thumbnails.medium.url) || ytThumb(videoId);
+                var snippet = video.snippet || {},
+                    stats = video.statistics || {};
+                console.log('✅ Video data:', snippet);
+                $('#videoTitle').textContent = snippet.title || 'Unknown Title';
+                $('#channelName').textContent = snippet.channelTitle || 'Unknown Channel';
+                $('#viewCount').textContent = formatNumber(stats.viewCount) + ' views';
+                $('#uploadDate').textContent = formatDate(snippet.publishedAt) || 'Unknown date';
+                $('#likeCount').textContent = formatNumber(stats.likeCount) + ' likes';
+                var th = (snippet.thumbnails && snippet.thumbnails.medium && snippet.thumbnails.medium.url) || ('https://img.youtube.com/vi/' + videoId + '/mqdefault.jpg');
                 var h = [];
                 try {
                     h = JSON.parse(localStorage.getItem('watchHistory')) || [];
@@ -4705,7 +5057,7 @@
                 });
                 h.unshift({
                     videoId: videoId,
-                    title: sn.title,
+                    title: snippet.title,
                     thumbnail: th,
                     type: 'yt',
                     date: new Date().toISOString()
@@ -4713,8 +5065,9 @@
                 try {
                     localStorage.setItem('watchHistory', JSON.stringify(h.slice(0, 60)));
                 } catch (e) {}
-                if (sn.channelId) fetchChannelDetails(sn.channelId);
-            }).catch(function() {
+                if (snippet.channelId) fetchChannelDetails(snippet.channelId);
+            }).catch(function(err) {
+                console.error('Error loading video details:', err);
                 $('#videoTitle').textContent = 'Trailer';
                 $('#viewCount').textContent = 'Details unavailable';
                 $('#uploadDate').textContent = '';
@@ -4725,36 +5078,55 @@
         function fetchChannelDetails(channelId) {
             fetchWithRotation('https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&id=' + channelId + '&key={API_KEY}').then(function(d) {
                 var ch = d && d.items && d.items[0];
-                if (!ch) return;
+                if (!ch) {
+                    console.warn('No channel data found.');
+                    return;
+                }
                 var sn = ch.snippet || {},
                     st = ch.statistics || {};
                 var av = $('#channelAvatar');
-                if (av && sn.thumbnails && sn.thumbnails.default) av.src = sn.thumbnails.default.url;
+                if (av && sn.thumbnails && sn.thumbnails.default) {
+                    av.src = sn.thumbnails.default.url;
+                    loadImageWithFade(av);
+                }
                 $('#channelSubs').textContent = formatNumber(st.subscriberCount) + ' subscribers';
-            }).catch(function() {
+                if (sn.title) $('#channelName').textContent = sn.title;
+                console.log('✅ Channel data:', sn.title, st.subscriberCount);
+            }).catch(function(err) {
+                console.error('Error loading channel details:', err);
                 $('#channelSubs').textContent = '';
             });
         }
 
         function fetchRelatedVideos(videoId) {
             var grid = $('#relatedVideosGrid');
+            if (!grid) {
+                console.warn('Missing #relatedVideosGrid element');
+                return;
+            }
             var all = trailerResults.concat(movieResults, animeResults).filter(function(v) {
                 return v.id !== videoId;
             });
-            all = all.sort(function() {
+            var related = all.sort(function() {
                 return .5 - Math.random();
             }).slice(0, 12);
+            console.log('🎯 Related videos from explore data:', {
+                totalExploreVideos: trailerResults.length + movieResults.length + animeResults.length,
+                filteredVideos: all.length,
+                showingRelated: related.length
+            });
             grid.innerHTML = '';
-            if (!all.length) {
-                grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' + SVG.film + '<p>No related videos</p></div>';
+            if (!related.length) {
+                grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' + SVG.film + '<p>No related videos available</p></div>';
                 return;
             }
-            all.forEach(function(v) {
+            related.forEach(function(v) {
                 var d = document.createElement('div');
                 d.className = 'video-card';
-                d.innerHTML = '<div class="thumb-box"><img src="' + esc(v.thumb) + '" alt="" loading="lazy"></div>' + '<div class="video-info"><h3>' + esc(v.title) + '</h3><p>' + esc(v.channel) + '</p></div>';
-                fadeIn(d.querySelector('img'));
+                d.innerHTML = '<div class="thumb-box"><img src="' + esc(v.thumb) + '" data-vid="' + esc(v.id) + '" alt="" loading="lazy"></div>' + '<div class="video-info"><h3>' + esc(v.title) + '</h3><p>' + esc(v.channel || 'YouTube') + '</p></div>';
+                loadImageWithFade(d.querySelector('img'));
                 bindTap(d, function() {
+                    console.log('🎬 Related video clicked:', v.id, v.title);
                     openVideoInPlayer(v.id);
                 });
                 grid.appendChild(d);
@@ -4774,40 +5146,51 @@
         document.addEventListener('click', function() {
             var p = $('.page.active');
             if (p && p.id === 'playerPage') restartBackArrowTimer();
-        }); /* ================= availability ================= */
+        }); /* ============================================================ AVAILABILITY ============================================================ */
         var activeAvailabilityLinks = [];
 
         function loadAvailabilityLinks() {
-            fetchTimeout(AVAILABILITY_LINKS_JSON + '?t=' + Date.now(), 9000).then(function(r) {
+            console.log('🔄 Fetching Movie Availability Links...');
+            fetchTimeout(AVAILABILITY_LINKS_JSON + '?t=' + Date.now(), 10000).then(function(r) {
+                if (!r.ok) throw new Error('Network response was not ok');
                 return r.json();
-            }).then(function(d) {
-                if (d && d.links && d.links.length) activeAvailabilityLinks = d.links;
-            }).catch(function() {});
+            }).then(function(data) {
+                if (data && data.links && data.links.length) {
+                    activeAvailabilityLinks = data.links;
+                    console.log('✅ Loaded ' + activeAvailabilityLinks.length + ' Availability Links.');
+                } else console.warn('⚠️ No links found in availability JSON.');
+            }).catch(function(e) {
+                console.warn('⚠️ Failed to load availability links:', e.message);
+            });
         }
 
-        function extractMovieTitle(t) {
-            return String(t || '').replace(/\s*[\(\[]?\d{4}[\)\]]?\s*/g, ' ').replace(/\s*Official\s*(Trailer|Teaser).*/gi, '').replace(/\s*Trailer.*/gi, '').replace(/\s*\(.*?\)/g, '').replace(/\s*\[.*?\]/g, '').replace(/\s+/g, ' ').trim();
+        function extractMovieTitle(youtubeTitle) {
+            var cleanTitle = String(youtubeTitle || '').replace(/\s*[\(\[]?\d{4}[\)\]]?\s*/g, ' ').replace(/\s*Official\s*(Trailer|Teaser).*/gi, '').replace(/\s*Trailer.*/gi, '').replace(/\s*\(.*?\)/g, '').replace(/\s*\[.*?\]/g, '').replace(/\s+/g, ' ').trim();
+            console.log('Extracted movie title:', cleanTitle);
+            return cleanTitle;
         }
         $('#checkAvailabilityBtn').addEventListener('click', function() {
-            var btn = this;
-            var spinner = $('#globalSpinner');
-            btn.classList.add('loading');
+            var button = this,
+                spinner = $('#globalSpinner');
+            button.classList.add('loading');
             spinner.classList.add('show');
             var title = extractMovieTitle($('#videoTitle').textContent);
-            var p = title ? tmdb('/search/movie', '&query=' + encodeURIComponent(title)) : Promise.reject(new Error('No title'));
+            var p = title ? tmdb('/search/movie', '&query=' + encodeURIComponent(title)) : Promise.reject(new Error('Could not extract movie title from video'));
             p.then(function(d) {
                 var movie = d && d.results && d.results[0];
                 if (movie) showAvailabilityResults(movie);
                 else showNoResults();
-            }).catch(function() {
-                toast('Failed to check availability. Try again.');
+            }).catch(function(error) {
+                console.error('Availability check failed:', error);
+                showError('Failed to check availability. Please try again.');
             }).then(function() {
-                btn.classList.remove('loading');
+                button.classList.remove('loading');
                 spinner.classList.remove('show');
             });
         });
 
         function showAvailabilityResults(movie) {
+            console.log('[💰 AVAILABILITY] movie found:', movie.title);
             var box = $('#availabilityResults');
             box.querySelector('h4').textContent = 'Movie Found!';
             $('#movieTitle').textContent = movie.title + ' (' + ((movie.release_date || '').slice(0, 4) || 'N/A') + ')' + (movie.vote_average ? ' • ' + movie.vote_average.toFixed(1) + '/10' : '');
@@ -4816,26 +5199,26 @@
             btn.onclick = function() {
                 if (activeAvailabilityLinks.length) {
                     var link = activeAvailabilityLinks[Math.floor(Math.random() * activeAvailabilityLinks.length)];
-                    if (window.AndroidInterface && typeof window.AndroidInterface.openAdbrowser === 'function') {
-                        window.AndroidInterface.openAdbrowser(link + '#open-ad');
-                    }
+                    console.log('[💰 AVAILABILITY] routing ad link:', link);
+                    if (window.AndroidInterface && typeof window.AndroidInterface.openAdbrowser === 'function') window.AndroidInterface.openAdbrowser(link + '#open-ad');
                 }
                 box.style.display = 'none';
                 openWatchPageWithContent(movie.id, 'movie');
             };
             box.style.display = 'block';
-            toast('Movie found! Watch Now available.');
+            showToast('Movie found! Watch Now available.');
             setTimeout(function() {
                 if (box.style.display === 'block') box.style.display = 'none';
-            }, 14000);
+            }, 12000);
         }
 
         function showNoResults() {
             var box = $('#availabilityResults');
             box.querySelector('h4').textContent = 'Not in our database yet';
-            $('#movieTitle').textContent = 'Movie not found. Try again closer to release.';
+            $('#movieTitle').textContent = 'Movie not found in our database.';
             $('#watchNowBtn').style.display = 'none';
             box.style.display = 'block';
+            showToast('Movie not available in our database.');
             setTimeout(function() {
                 box.style.display = 'none';
             }, 6000);
@@ -4844,10 +5227,11 @@
             var box = $('#availabilityResults'),
                 btn = $('#checkAvailabilityBtn');
             if (box && box.style.display === 'block' && !box.contains(e.target) && btn && !btn.contains(e.target)) box.style.display = 'none';
-        }); /* ================= watch (movie) ================= */
+        }); /* ============================================================ WATCH (movie) ============================================================ */
         var ADS = ['https://i.ibb.co/jZjXkZtW/Lucid-Origin-A-sleek-modern-countdown-screen-before-a-movie-st-0.jpg', 'https://i.ibb.co/vC8dVJR7/Lucid-Origin-Vibrant-movie-theater-scene-viewed-from-behind-au-3.jpg', 'https://i.ibb.co/1tDRnNJj/Lucid-Origin-A-sleek-modern-countdown-screen-before-a-movie-st-1.jpg', 'https://i.ibb.co/hFvFtwcp/Lucid-Origin-A-glowing-play-button-at-the-center-of-a-dark-scr-1.jpg', 'https://i.ibb.co/8DcqQMKf/Lucid-Realism-A-user-sitting-in-front-of-a-glowing-device-scre-0.jpg', 'https://i.ibb.co/MyP6bZSK/Lucid-Origin-A-user-sitting-in-front-of-a-glowing-device-scree-1.jpg'];
         var AD_REDIRECT = 'https://www.dropbox.com/scl/fi/ix60hd014qmfx9x8f6fer/TubetrailerPro_release.apk?rlkey=ua2h358ov9w2k280p6dcuew1p&e=1&st=mvhrcx9i&dl=0';
-        var watchTimers = [];
+        var watchTimers = [],
+            currentWatchData = null;
 
         function clearWatchTimers() {
             watchTimers.forEach(function(t) {
@@ -4864,12 +5248,13 @@
         function adOverlayHTML() {
             var idx = 0;
             try {
-                idx = (parseInt(localStorage.getItem('currentAdIndex'), 10) || 0);
+                idx = parseInt(localStorage.getItem('currentAdIndex'), 10) || 0;
             } catch (e) {}
             idx = (idx + 1) % ADS.length;
             try {
                 localStorage.setItem('currentAdIndex', String(idx));
             } catch (e) {}
+            console.log('[💰 AD OVERLAY] index ' + idx);
             return '<div class="ad-overlay" id="adOverlay"><h3>Advertisement</h3>' + '<div id="adContainer"><a href="' + AD_REDIRECT + '" target="_blank" rel="noopener noreferrer">' + '<img class="ad-image" id="adImage" src="' + ADS[idx] + '" alt="Advertisement"></a></div>' + '<button id="skipAdBtn" disabled>Skip Ad (5)</button></div>';
         }
 
@@ -4878,22 +5263,13 @@
                 btn = $('#skipAdBtn'),
                 img = $('#adImage');
             if (!overlay || !btn) return;
-            if (img) {
-                if (img.complete) img.classList.add('loaded');
-                else {
-                    img.addEventListener('load', function() {
-                        this.classList.add('loaded');
-                    });
-                    img.addEventListener('error', function() {
-                        this.classList.add('loaded');
-                    });
-                }
-            }
+            if (img) loadImageWithFade(img);
             var n = 5;
 
             function done() {
                 clearWatchTimers();
                 if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                console.log('[💰 AD OVERLAY] dismissed');
             }
             var iv = setInterval(function() {
                 n--;
@@ -4921,9 +5297,10 @@
 
         function openWatchPageWithContent(id, type) {
             type = type || 'movie';
+            console.log('[🎬 WATCH] opening', type, id);
             clearWatchTimers();
             showPage('watchPage');
-            currentMedia = null;
+            currentWatchData = null;
             var content = $('#watchContent');
             var videoUrl = 'https://vidsrc.to/embed/' + type + '/' + id;
             var proxyVideoUrl = PROXY_URL + '?url=' + encodeURIComponent(videoUrl);
@@ -4933,25 +5310,29 @@
             startAiButtonTimer();
             tmdb('/' + type + '/' + id, '&append_to_response=credits,reviews,similar').then(function(data) {
                 var pi = $('#posterImg');
-                if (pi) pi.src = timg(data.backdrop_path || data.poster_path, 'w780');
+                if (pi) {
+                    pi.src = timg(data.backdrop_path || data.poster_path, 'w780');
+                    loadImageWithFade(pi);
+                }
                 var title = data.title || data.name || 'Untitled';
-                var thumb = timg(data.poster_path, 'w200');
-                saveToWatchHistory(id, title, thumb, type);
+                var thumbnail = timg(data.poster_path, 'w200');
+                saveToWatchHistory(id, title, thumbnail, type);
                 watchTimers.push(setTimeout(function() {
-                    showNowPlaying(title, thumb, id, type);
+                    showNowPlaying(title, thumbnail, id, type);
                 }, 600));
                 watchTimers.push(setTimeout(function() {
-                    renderDownloadRow(title);
+                    checkAndDisplayDownload(title);
                 }, 2500));
                 var year = (data.release_date || data.first_air_date || '').split('-')[0];
+                var overview = data.overview || 'No description available.';
                 var genres = (data.genres || []).map(function(g) {
                     return g.name;
                 }).join(', ') || 'Unknown Genre';
                 var w = $('.videoContentWrapper');
                 if (!w) return;
-                var html = '<h2 id="currentMovieTitle">' + esc(title) + ' <span>(' + esc(year || 'N/A') + ' &bull; ' + esc(genres) + ')</span></h2>' + '<div id="currentMovieOverview">' + esc(data.overview || 'No description available.') + '</div>';
-                var cast = ((data.credits && data.credits.cast) || []).filter(function(c) {
-                    return c.profile_path;
+                var html = '<h2 id="currentMovieTitle">' + esc(title) + ' <span>(' + esc(year || 'N/A') + ' &bull; ' + esc(genres) + ')</span></h2>' + '<div id="currentMovieOverview">' + esc(overview) + '</div>';
+                var cast = ((data.credits && data.credits.cast) || []).filter(function(a) {
+                    return a.profile_path;
                 }).slice(0, 12);
                 if (cast.length) {
                     html += '<h3 class="watch-section-title">Cast</h3><div class="cast-row">' + cast.map(function(a) {
@@ -4973,31 +5354,35 @@
                     }).join('') + '</div>';
                 }
                 w.innerHTML = html;
+                initImageFade(w);
                 currentWatchData = {
                     title: title,
-                    overview: data.overview || '',
-                    genres: genres,
+                    description: overview,
+                    genre: genres,
                     cast: cast.map(function(a) {
                         return a.name;
                     }).join(', '),
                     rating: data.vote_average || 0,
                     votes: data.vote_count || 0
                 };
-            }).catch(function() {
+                console.log('[🎬 WATCH] details ready:', title);
+            }).catch(function(err) {
+                console.error('Error loading video:', err);
                 var w = $('.videoContentWrapper');
                 if (w) w.innerHTML = '<div class="empty-state">' + SVG.wifi + '<p>Failed to load content. Please try again.</p>' + '<button class="retry-btn" onclick="openWatchPageWithContent(' + id + ',\'' + type + '\')">Retry</button></div>';
             });
         }
         window.openWatchPageWithContent = openWatchPageWithContent;
-        var currentWatchData = null;
 
-        function renderDownloadRow(title) {
+        function checkAndDisplayDownload(movieTitle) {
             var c = $('#downloadButtonContainer');
             if (!c) return;
+            var cleanedTitle = cleanMovieTitle(movieTitle);
+            console.log('🚀 Movie name captured for download:', cleanedTitle);
             c.innerHTML = '<button class="download-row" id="downloadRowBtn"><span>' + SVG.down + 'Download this movie</span>' + SVG.chevR + '</button>';
             var b = $('#downloadRowBtn');
             if (b) b.addEventListener('click', function() {
-                triggerAutomatedHunt(title);
+                triggerAutomatedHunt(cleanedTitle);
             });
         }
 
@@ -5009,10 +5394,11 @@
             var t = String(title || '');
             if (t.normalize) t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
             t = t.replace(/\b(19|20)\d{2}\b/g, '').replace(/\b(720p|1080p|480p|2160p|4k|hdrip|webrip|web-dl|bluray|x264|x265|h264|h265|hevc|hd|uhd|aac|camrip)\b/gi, '').replace(/[\(\[].*?[\)\]]/g, '').replace(/'/g, '').replace(/[-—:\/&]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-            if (window.AndroidInterface && typeof AndroidInterface.startAutomation === 'function') {
-                AndroidInterface.startAutomation(t);
-            } else {
-                toast('Downloads run inside the Android app');
+            console.log('🚀 Sending Scrubbed Name to Java: ' + t);
+            if (window.AndroidInterface && typeof AndroidInterface.startAutomation === 'function') AndroidInterface.startAutomation(t);
+            else {
+                console.log('Bridge not found for: ' + t);
+                showToast('Downloads run inside the Android app');
             }
         }
         window.triggerAutomatedHunt = triggerAutomatedHunt;
@@ -5020,6 +5406,7 @@
         function loadVastOverlay() {
             var container = $('#videoContainer');
             if (!container) return;
+            console.log('[📺 VAST] loading overlay');
             var poster = $('#posterOverlay');
             if (poster && poster.parentNode) poster.parentNode.removeChild(poster);
             var f = document.createElement('iframe');
@@ -5027,7 +5414,8 @@
             f.id = 'vastOverlay';
             f.allow = 'autoplay';
             f.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;border:none;z-index:20';
-            container.appendChild(f);
+            var frame = container.querySelector('.video-frame');
+            (frame || container).appendChild(f);
             watchTimers.push(setTimeout(function() {
                 var v = document.getElementById('vastOverlay');
                 if (v && v.parentNode) v.parentNode.removeChild(v);
@@ -5036,14 +5424,17 @@
         window.loadVastOverlay = loadVastOverlay;
         window.addEventListener('message', function(e) {
             if (e.data === 'vastSkip') {
+                console.log('[📺 VAST] skip received');
                 var v = document.getElementById('vastOverlay');
                 if (v && v.parentNode) v.parentNode.removeChild(v);
             }
             if (e.data && e.data.type === 'vastClick') {
+                console.log('[📺 VAST] click →', e.data.url);
                 if (window.AndroidInterface && typeof AndroidInterface.openAdbrowser === 'function') AndroidInterface.openAdbrowser(e.data.url);
             }
-        }); /* ================= TV series ================= */
+        }); /* ============================================================ TV SERIES ============================================================ */
         function openTVSeries(tvId) {
+            console.log('[📺 TV] opening series', tvId);
             clearWatchTimers();
             showPage('watchPage');
             var content = $('#watchContent');
@@ -5055,7 +5446,10 @@
                 var s = res[0],
                     prov = res[1];
                 var pi = $('#posterImg');
-                if (pi) pi.src = timg(s.backdrop_path || s.poster_path, 'w780');
+                if (pi) {
+                    pi.src = timg(s.backdrop_path || s.poster_path, 'w780');
+                    loadImageWithFade(pi);
+                }
                 var thumb = timg(s.poster_path, 'w200');
                 saveToWatchHistory(tvId, s.name, thumb, 'tv');
                 watchTimers.push(setTimeout(function() {
@@ -5063,15 +5457,15 @@
                 }, 600));
                 var flat = (prov && prov.results && prov.results.US && prov.results.US.flatrate) || [];
                 var info = $('.series-info');
+                var cast = ((s.credits && s.credits.cast) || []).filter(function(c) {
+                    return c.profile_path;
+                }).slice(0, 12);
                 var html = '<h2 id="currentMovieTitle">' + esc(s.name) + ' <span>(' + esc((s.first_air_date || '').split('-')[0] || 'N/A') + ')</span></h2>' + '<div id="currentMovieOverview">' + esc(s.overview || 'No description available.') + '</div>' + '<div class="series-meta">' + (s.vote_average ? s.vote_average.toFixed(1) : 'N/A') + '/10 &bull; Seasons: ' + (s.number_of_seasons || 1) + ' &bull; Episodes: ' + (s.number_of_episodes || '?') + '</div>';
                 if (flat.length) {
                     html += '<div class="providers">Available on:' + flat.slice(0, 5).map(function(p) {
                         return '<img src="' + timg(p.logo_path, 'w45') + '" alt="' + esc(p.provider_name) + '" title="' + esc(p.provider_name) + '">';
                     }).join('') + '</div>';
                 }
-                var cast = ((s.credits && s.credits.cast) || []).filter(function(c) {
-                    return c.profile_path;
-                }).slice(0, 12);
                 if (cast.length) {
                     html += '<h3 class="watch-section-title">Cast</h3><div class="cast-row">' + cast.map(function(a) {
                         return '<div><img src="' + timg(a.profile_path, 'w185') + '" alt="" loading="lazy"><p>' + esc(a.name) + '</p></div>';
@@ -5086,10 +5480,11 @@
                     }).join('') + '</div>';
                 }
                 info.innerHTML = html;
+                initImageFade(info);
                 currentWatchData = {
                     title: s.name,
-                    overview: s.overview || '',
-                    genres: (s.genres || []).map(function(g) {
+                    description: s.overview || '',
+                    genre: (s.genres || []).map(function(g) {
                         return g.name;
                     }).join(', '),
                     cast: cast.map(function(a) {
@@ -5109,7 +5504,8 @@
                     changeSeason(tvId, parseInt(sel.value, 10));
                 });
                 return changeSeason(tvId, 1);
-            }).catch(function() {
+            }).catch(function(err) {
+                console.error('❌ Error loading TV series:', err);
                 var info = $('.series-info');
                 if (info) info.innerHTML = '<div class="empty-state">' + SVG.wifi + '<p>Failed to load TV series. Try another one.</p>' + '<button class="retry-btn" onclick="openTVSeries(' + tvId + ')">Retry</button></div>';
             });
@@ -5121,29 +5517,35 @@
             var season = seasonNumber || (sel ? parseInt(sel.value, 10) : 1);
             var list = $('#episodeList');
             if (!list) return Promise.resolve();
+            console.log('[📺 TV] loading season', season);
             list.innerHTML = '<div class="skeleton" style="height:150px;margin-top:12px"></div>';
             return tmdb('/tv/' + tvId + '/season/' + season).then(function(d) {
                 var eps = (d && d.episodes) || [];
                 list.innerHTML = '<h3 class="watch-section-title">Season ' + season + ' Episodes</h3><div class="episode-grid">' + eps.map(function(ep) {
                     var ov = ep.overview || '';
-                    return '<div class="episode-card" onclick="loadTVEpisode(' + tvId + ',' + season + ',' + ep.episode_number + ')">' + '<div class="episode-number">Episode ' + ep.episode_number + '</div>' + '<div class="thumb-box"><img src="' + (ep.still_path ? timg(ep.still_path, 'w300') : '') + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'"></div>' + '<div class="episode-info"><h4>' + esc(ep.name || ('Episode ' + ep.episode_number)) + '</h4><p>' + esc(ov.slice(0, 110)) + (ov.length > 110 ? '...' : '') + '</p></div></div>';
+                    return '<div class="episode-card" onclick="loadTVEpisode(' + tvId + ',' + season + ',' + ep.episode_number + ')">' + '<div class="episode-number">Episode ' + ep.episode_number + '</div>' + '<div class="thumb-box"><img src="' + (ep.still_path ? timg(ep.still_path, 'w300') : PLACEHOLDER) + '" alt="" loading="lazy"></div>' + '<div class="episode-info"><h4>' + esc(ep.name || ('Episode ' + ep.episode_number)) + '</h4><p>' + esc(ov.slice(0, 110)) + (ov.length > 110 ? '...' : '') + '</p></div></div>';
                 }).join('') + '</div>';
-                $$('#episodeList img').forEach(fadeIn);
-            }).catch(function() {
+                initImageFade(list);
+            }).catch(function(err) {
+                console.error('❌ Failed to load episodes', err);
                 list.innerHTML = '<div class="empty-state">' + SVG.wifi + '<p>Failed to load episodes</p></div>';
             });
         }
         window.changeSeason = changeSeason;
 
         function loadTVEpisode(tvId, season, episode) {
+            console.log('[📺 TV] playing S' + season + 'E' + episode);
             var f = $('#tvFrame');
             if (f) {
                 f.src = 'https://vidsrc.me/embed/tv?tmdb=' + tvId + '&season=' + season + '&episode=' + episode;
                 window.scrollTo(0, 0);
-                toast('Playing S' + season + ' • E' + episode);
+                showToast('Playing S' + season + ' • E' + episode);
             }
         }
-        window.loadTVEpisode = loadTVEpisode; /* ================= TV grids ================= */
+        window.loadTVEpisode = loadTVEpisode; /* ============================================================ TV GRIDS ============================================================ */
+        var tvLoaded = false,
+            tvLoading = false;
+
         function movieCardHTML(item, type) {
             var isTV = type === 'tv';
             var title = isTV ? item.name : item.title;
@@ -5162,7 +5564,7 @@
                 var d = document.createElement('div');
                 d.className = 'movie-card';
                 d.innerHTML = movieCardHTML(item, type);
-                fadeIn(d.querySelector('img'));
+                loadImageWithFade(d.querySelector('img'));
                 bindTap(d, function() {
                     if (type === 'tv') openTVSeries(item.id);
                     else openWatchPageWithContent(item.id, 'movie');
@@ -5174,6 +5576,7 @@
         function loadTVSections() {
             if (tvLoaded || tvLoading) return;
             tvLoading = true;
+            console.log('[🎬 TV] loading all sections');
             ['popularGrid', 'topRatedGrid', 'upcomingGrid', 'popularTVGrid', 'topRatedTVGrid'].forEach(function(id) {
                 var el = document.getElementById(id);
                 if (el) {
@@ -5198,8 +5601,11 @@
                 renderGrid(r[4].results, 'popularTVGrid', 'tv');
                 renderGrid(r[5].results, 'topRatedTVGrid', 'tv');
                 tvLoaded = true;
+                console.log('[🎬 TV] all sections rendered');
                 startTrendingAuto();
-            }).catch(function() {
+                setTimeout(forceRevealImages, 800);
+            }).catch(function(err) {
+                console.error('[🎬 TV] failed:', err);
                 ['trendingCarousel', 'popularGrid', 'topRatedGrid', 'upcomingGrid', 'popularTVGrid', 'topRatedTVGrid'].forEach(function(id) {
                     var el = document.getElementById(id);
                     if (el) el.innerHTML = '<div class="empty-state" style="grid-column:1/-1">' + SVG.wifi + '<p>Could not load. Check connection.</p>' + '<button class="retry-btn" onclick="retryTV()">Retry</button></div>';
@@ -5218,30 +5624,15 @@
 
         function startTrendingAuto() {
             if (trendingTimer) clearInterval(trendingTimer);
-            var idx = 0;
             trendingTimer = setInterval(function() {
-                var c = $('#trendingCarousel');
-                var page = $('.page.active');
-                if (!c || !page || page.id !== 'tvPage') return;
-                var cards = c.querySelectorAll('.movie-card');
-                if (!cards.length) return;
-                idx = (idx + 1) % cards.length;
-                var left = idx * (c.clientWidth * 0.85 + 16);
+                var c = $('#trendingCarousel'),
+                    p = $('.page.active');
+                if (!c || !p || p.id !== 'tvPage') return;
                 var max = c.scrollWidth - c.clientWidth;
-                if (left > max) {
-                    idx = 0;
-                    left = 0;
-                }
-                try {
-                    c.scrollTo({
-                        left: left,
-                        behavior: 'smooth'
-                    });
-                } catch (e) {
-                    c.scrollLeft = left;
-                }
+                var next = c.scrollLeft + c.clientWidth * .85;
+                scrollRow(c, next >= max - 4 ? 0 : next);
             }, 5000);
-        } /* ================= history / continue / welcome ================= */
+        } /* ============================================================ HISTORY / CONTINUE / WELCOME ============================================================ */
         function getWatchHistory() {
             try {
                 return JSON.parse(localStorage.getItem('watchHistory')) || [];
@@ -5264,6 +5655,7 @@
             try {
                 localStorage.setItem('watchHistory', JSON.stringify(h.slice(0, 50)));
             } catch (e) {}
+            console.log('[🕘 HISTORY] saved', type, title);
         }
 
         function movieHistory() {
@@ -5276,6 +5668,7 @@
             var grid = $('#continueWatchingGrid');
             if (!grid) return;
             var items = movieHistory().slice(0, 6);
+            console.log('[🕘 CONTINUE] ' + items.length + ' items');
             grid.innerHTML = '';
             if (!items.length) {
                 grid.innerHTML = '<div class="empty-state">' + SVG.clock + '<p>No recent watches</p></div>';
@@ -5284,7 +5677,8 @@
             items.forEach(function(item) {
                 var d = document.createElement('div');
                 d.className = 'watching-item';
-                d.innerHTML = '<img src="' + esc(item.thumbnail || '') + '" alt="" onerror="this.style.visibility=\'hidden\'">' + '<div class="play-overlay"><div class="play-icon">' + SVG.play + '</div></div>' + '<div class="item-title">' + esc(item.title) + '</div>';
+                d.innerHTML = '<img src="' + esc(item.thumbnail || PLACEHOLDER) + '" alt="" onerror="this.src=\'' + PLACEHOLDER + '\'">' + '<div class="play-overlay"><div class="play-icon">' + SVG.play + '</div></div>' + '<div class="item-title">' + esc(item.title) + '</div>';
+                loadImageWithFade(d.querySelector('img'));
                 bindTap(d, function() {
                     resumeWatching(item);
                 });
@@ -5293,9 +5687,10 @@
         }
 
         function resumeWatching(item) {
+            console.log('[🕘 RESUME]', item.type, item.title);
             if (item.type === 'tv') openTVSeries(item.id);
             else openWatchPageWithContent(item.id, 'movie');
-            toast('Opening ' + item.title);
+            showToast('Opening ' + item.title);
         }
         $('#clearHistoryBtn').addEventListener('click', function() {
             openModal('clearHistoryModal');
@@ -5310,11 +5705,12 @@
             } catch (e) {}
             renderContinueWatching();
             closeModal('clearHistoryModal');
-            toast('Watch history cleared');
+            showToast('Watch history cleared');
         }
         window.confirmClearHistory = confirmClearHistory;
 
         function showFirstTimeWelcome() {
+            console.log('[👋 WELCOME] first time');
             openModal('firstTimeWelcomeModal');
         }
 
@@ -5329,13 +5725,14 @@
         function showWelcomeBackModal() {
             var items = movieHistory().slice(0, 3);
             if (!items.length) return;
+            console.log('[👋 WELCOME] returning user, ' + items.length + ' recent');
             var grid = $('#welcomeMoviesGrid');
             grid.innerHTML = '';
             items.forEach(function(item) {
                 var c = document.createElement('div');
                 c.className = 'welcome-movie-card';
-                c.innerHTML = '<div class="poster-box"><img src="' + esc(item.thumbnail || '') + '" alt="" onerror="this.style.visibility=\'hidden\'"></div>' + '<div class="welcome-movie-title">' + esc(item.title) + '</div>';
-                fadeIn(c.querySelector('img'));
+                c.innerHTML = '<div class="poster-box"><img src="' + esc(item.thumbnail || PLACEHOLDER) + '" alt="" onerror="this.src=\'' + PLACEHOLDER + '\'"></div>' + '<div class="welcome-movie-title">' + esc(item.title) + '</div>';
+                loadImageWithFade(c.querySelector('img'));
                 bindTap(c, function() {
                     closeWelcomeBack();
                     resumeWatching(item);
@@ -5359,7 +5756,7 @@
                 sessionStorage.setItem('welcomeBackShown', 'true');
             } catch (e) {}
         }
-        window.closeWelcomeBack = closeWelcomeBack; /* ================= now playing / mute reminder ================= */
+        window.closeWelcomeBack = closeWelcomeBack; /* ============================================================ NOW PLAYING / MUTE REMINDER ============================================================ */
         var currentMedia = null,
             popupTimeout = null;
 
@@ -5371,7 +5768,7 @@
                 image: image
             };
             clearTimeout(popupTimeout);
-            $('#nowPlayingImg').src = image || '';
+            $('#nowPlayingImg').src = image || PLACEHOLDER;
             $('#nowPlayingText').textContent = title;
             $('#nowPlayingPopup').classList.add('show');
             popupTimeout = setTimeout(hidePlaying, 8000);
@@ -5399,7 +5796,7 @@
                 return;
             }
             if (currentMedia && (pageId === 'explorePage' || pageId === 'tvPage')) {
-                $('#nowPlayingImg').src = currentMedia.image || '';
+                $('#nowPlayingImg').src = currentMedia.image || PLACEHOLDER;
                 $('#nowPlayingText').textContent = currentMedia.title;
                 $('#nowPlayingPopup').classList.add('show');
                 clearTimeout(popupTimeout);
@@ -5434,19 +5831,21 @@
             if (back) back.muted = true;
             syncMuteUI();
             hideMuteReminder();
-            toast('Trailer video muted!');
+            showToast('Trailer video muted!');
         }
         document.addEventListener('click', function(e) {
             var t = $('#muteReminderToast');
             if (t.classList.contains('show') && !t.contains(e.target)) hideMuteReminder();
-        }); /* ================= ad trailer video ================= */
+        }); /* ============================================================ AD TRAILER VIDEO ============================================================ */
         var front = document.getElementById('vidA');
         var back = document.getElementById('vidB');
+        var videoLink = document.getElementById('videoLink');
         var playlist = [],
             currentIndex = 0,
             isMuted = true,
             adTimeout = null;
-        var activeCtaList = ['Watch Full Video', 'Get This Now', 'Download Video', 'See Offer', 'Tap to View'];
+        var defaultCtaOptions = ['Watch Full Video', 'Get This Now', 'Download Video', 'See Offer', 'Tap to View'];
+        var activeCtaList = defaultCtaOptions.slice();
 
         function videoHidden() {
             try {
@@ -5489,10 +5888,15 @@
             $('#adCtaTitle').textContent = title || 'Suggested Content';
             $('#adCtaText').textContent = btnText;
             $('#adCtaBtn').onclick = function() {
-                if (window.AndroidInterface && typeof AndroidInterface.openAdbrowser === 'function') AndroidInterface.openAdbrowser(url);
-                else openExternal(url);
+                handleAdClick(url);
             };
             o.classList.add('show');
+        }
+
+        function handleAdClick(url) {
+            console.log('🖱️ Ad Clicked! Signaling Android Interceptor...');
+            if (window.AndroidInterface && typeof AndroidInterface.openAdbrowser === 'function') AndroidInterface.openAdbrowser(url);
+            else openExternal(url);
         }
 
         function scheduleAdForCurrentVideo() {
@@ -5500,11 +5904,12 @@
             clearTimeout(adTimeout);
             if (videoHidden()) return;
             if (v && v.link && v.link !== '#' && String(v.link).trim() !== '') {
+                console.log('💰 Ad Detected for:', v.title);
                 var word = activeCtaList[Math.floor(Math.random() * activeCtaList.length)];
                 adTimeout = setTimeout(function() {
                     showAdCta(v.title, word, v.link);
                 }, 3500);
-            }
+            } else console.log('❌ No Ad for this video');
         }
 
         function playAdVideo(index) {
@@ -5516,17 +5921,21 @@
             front.style.opacity = '1';
             back.style.opacity = '0';
             front.src = playlist[index].url;
+            if (videoLink) videoLink.href = playlist[index].link || '#';
             syncMuteUI();
             if (videoHidden()) {
                 hideLoader();
                 return;
             }
             var p = front.play();
-            if (p && p.catch) p.catch(function() {
+            if (p && p.catch) p.catch(function(e) {
+                console.log('Autoplay blocked:', e);
                 isMuted = true;
                 syncMuteUI();
                 var p2 = front.play();
-                if (p2 && p2.catch) p2.catch(function() {});
+                if (p2 && p2.catch) p2.catch(function(err) {
+                    console.warn(err);
+                });
             });
             scheduleAdForCurrentVideo();
         }
@@ -5537,16 +5946,17 @@
             clearTimeout(adTimeout);
             currentIndex = (currentIndex + 1) % playlist.length;
             back.src = playlist[currentIndex].url;
+            if (videoLink) videoLink.href = playlist[currentIndex].link || '#';
             back.muted = isMuted;
             showLoader();
             back.style.opacity = '1';
             front.style.opacity = '0';
             if (!videoHidden()) {
                 var p = back.play();
-                if (p && p.catch) p.catch(function() {
+                if (p && p.catch) p.catch(function(e) {
+                    console.log('Transition play failed:', e);
                     back.muted = true;
-                    var p2 = back.play();
-                    if (p2 && p2.catch) p2.catch(function() {});
+                    back.play();
                 });
             }
             var tmp = front;
@@ -5569,6 +5979,7 @@
         $('#muteToggle').addEventListener('click', function() {
             isMuted = !isMuted;
             syncMuteUI();
+            console.log('[🔇 MUTE] isMuted =', isMuted);
             if (isMuted) hideMuteReminder();
         });
 
@@ -5584,30 +5995,43 @@
             }, {
                 url: 'https://ia801702.us.archive.org/6/items/the-astronaut-official-trailer-2025-kate-mara-laurence-fishburne-720p/The_Astronaut_-_Official_Trailer__2025__Kate_Mara%2C_Laurence_Fishburne%28720p%29.mp4',
                 link: '#',
-                title: 'The Astronaut'
+                title: 'Astronaut'
             }];
+            console.log('🔄 Using fallback videos');
             playAdVideo(Math.floor(Math.random() * playlist.length));
         }
 
         function loadVideosFromGitHub() {
-            fetchTimeout(GITHUB_VIDEO + '?t=' + Date.now(), 12000).then(function(r) {
-                if (!r.ok) throw new Error('GitHub ' + r.status);
+            console.log('🔄 Loading videos from GitHub...');
+            fetchTimeout(GITHUB_RAW_URL + '?t=' + Date.now(), 12000).then(function(r) {
+                if (!r.ok) throw new Error('GitHub response: ' + r.status);
                 return r.json();
-            }).then(function(d) {
-                playlist = (d && d.videos) || [];
-                if (!playlist.length) throw new Error('No videos');
+            }).then(function(data) {
+                playlist = (data && data.videos) || [];
+                console.log('✅ Success! Loaded ' + playlist.length + ' videos from GitHub');
+                if (!playlist.length) throw new Error('No videos in playlist');
+                console.log('🔍 First video link detected:', playlist[0].link);
                 playAdVideo(Math.floor(Math.random() * playlist.length));
-            }).catch(function() {
+            }).catch(function(error) {
+                console.error('❌ GitHub load failed:', error);
+                console.log('🔄 Trying fallback videos...');
                 loadFallbackVideos();
             });
         }
 
         function loadRemoteCtas() {
+            console.log('🔄 Fetching dynamic CTA words...');
             fetchTimeout(CTA_JSON_URL + '?t=' + Date.now(), 9000).then(function(r) {
+                if (!r.ok) throw new Error('Network response was not ok');
                 return r.json();
-            }).then(function(d) {
-                if (d && d.ctas && d.ctas.length) activeCtaList = d.ctas;
-            }).catch(function() {});
+            }).then(function(data) {
+                if (data && data.ctas && data.ctas.length) {
+                    activeCtaList = data.ctas;
+                    console.log('✅ Loaded ' + activeCtaList.length + ' remote CTA phrases.');
+                }
+            }).catch(function(error) {
+                console.warn('⚠️ Failed to load remote CTAs, using defaults:', error.message);
+            });
         }
 
         function applyHideVideoSetting() {
@@ -5629,7 +6053,7 @@
                 var p = front.play();
                 if (p && p.catch) p.catch(function() {});
             }
-        }); /* ================= settings toggles ================= */
+        }); /* ============================================================ SETTINGS ============================================================ */
         (function() {
             var t = document.getElementById('hideVideoToggle');
             if (!t) return;
@@ -5639,7 +6063,7 @@
                     localStorage.setItem('hideVideoPlayer', this.checked);
                 } catch (e) {}
                 applyHideVideoSetting();
-                toast('Auto-Play Video ' + (this.checked ? 'Hidden' : 'Shown'));
+                showToast('Auto-Play Video ' + (this.checked ? 'Hidden' : 'Shown'));
             });
         })();
         (function() {
@@ -5653,7 +6077,7 @@
                     localStorage.setItem('imagesOff', this.checked);
                 } catch (e) {}
                 applyImagesOffSetting();
-                toast('Images ' + (this.checked ? 'disabled' : 'enabled'));
+                showToast('Images ' + (this.checked ? 'disabled' : 'enabled'));
             });
         })();
 
@@ -5662,8 +6086,8 @@
             try {
                 off = localStorage.getItem('imagesOff') === 'true';
             } catch (e) {}
-            var id = 'images-off-style';
-            var existing = document.getElementById(id);
+            var id = 'images-off-style',
+                existing = document.getElementById(id);
             if (off) {
                 if (!existing) {
                     var s = document.createElement('style');
@@ -5671,9 +6095,7 @@
                     s.textContent = '.thumb-box img,.poster-box img,.shop-img-box img,#nowPlayingImg,.channel-avatar,.cast-row img,.related-row img,.watching-item img,#posterImg,#modalProductImage{display:none!important}' + '.card,.movie-card,.video-card,.watching-item,.shop-item{background:#222!important}';
                     document.head.appendChild(s);
                 }
-            } else if (existing && existing.parentNode) {
-                existing.parentNode.removeChild(existing);
-            }
+            } else if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
         }(function() {
             var t = document.getElementById('aiSummaryToggle');
             if (!t) return;
@@ -5687,7 +6109,7 @@
                 try {
                     localStorage.setItem('aiSummaryEnabled', enabled);
                 } catch (e) {}
-                toast('AI Summary Button ' + (enabled ? 'Enabled' : 'Disabled'));
+                showToast('AI Summary Button ' + (enabled ? 'Enabled' : 'Disabled'));
                 setAiButtonDisplay(enabled);
                 var wp = $('#watchPage');
                 if (wp && wp.classList.contains('active')) {
@@ -5698,11 +6120,17 @@
         })();
         $('#profileCard').addEventListener('click', function() {
             if (window.AndroidInterface && typeof AndroidInterface.openProfile === 'function') AndroidInterface.openProfile();
-            else toast('Profile sync is available in the Android app');
+            else {
+                console.log('Profile Bridge not active');
+                showToast('Profile sync is available in the Android app');
+            }
         });
         $('#downloadsBtn').addEventListener('click', function() {
             if (window.AndroidInterface && typeof AndroidInterface.toggleDownloads === 'function') AndroidInterface.toggleDownloads();
-            else toast('Download manager is available in the Android app');
+            else {
+                console.log('Downloads Manager requested (Native only)');
+                showToast('Download manager is available in the Android app');
+            }
         });
         $('#notificationBtn').addEventListener('click', function() {
             openModal('notificationModal');
@@ -5712,11 +6140,14 @@
         });
 
         function triggerUpdateCheck() {
-            toast('Checking security servers...');
+            showToast('Checking security servers...');
             if (window.AndroidInterface && typeof AndroidInterface.checkAppUpdates === 'function') AndroidInterface.checkAppUpdates();
-            else setTimeout(function() {
-                toast('You are on the latest web version');
-            }, 900);
+            else {
+                console.log('Update Bridge not active');
+                setTimeout(function() {
+                    showToast('You are on the latest web version');
+                }, 900);
+            }
         }
         window.triggerUpdateCheck = triggerUpdateCheck;
         $('#supportForm').addEventListener('submit', function(e) {
@@ -5730,18 +6161,19 @@
                 body: new FormData(form)
             }).then(function(r) {
                 if (r.ok) {
-                    toast('Thanks! Your message has been sent.');
+                    showToast('Thanks! Your message has been sent.');
                     closeModal('supportModal');
                     form.reset();
                 } else {
                     field.value = original;
-                    toast('Failed to send. Try again.');
+                    showToast('Failed to send. Try again.');
                 }
-            }).catch(function() {
+            }).catch(function(err) {
+                console.error(err);
                 field.value = original;
-                toast('Network error.');
+                showToast('Network error.');
             });
-        }); /* ================= shop ================= */
+        }); /* ============================================================ SHOP ============================================================ */
         var shopLoading = false,
             shopReady = false;
 
@@ -5751,23 +6183,25 @@
             if (shopLoading) return;
             if (shopReady && !force) return;
             shopLoading = true;
+            console.log('🛍️ Loading shop content...');
             grid.innerHTML = '<div class="shop-note"><div class="spinner" style="width:32px;height:32px;border-width:4px"></div><p>Loading products...</p></div>';
 
             function attempt(url) {
                 return fetchTimeout(url, 14000).then(function(r) {
-                    if (!r.ok) throw new Error('GitHub ' + r.status);
+                    if (!r.ok) throw new Error('GitHub response: ' + r.status);
                     return r.json();
                 });
             }
             attempt(SHOP_JSON_URL + '?t=' + Date.now()).catch(function() {
                 return attempt(SHOP_JSON_URL);
             }).then(function(data) {
-                var products = (data && data.products && data.products.length) ? data.products : null;
-                if (!products) throw new Error('No products');
-                saveToCache('cachedShopProducts', products);
-                shopReady = true;
-                renderProducts(products);
-            }).catch(function() {
+                if (data && data.products && data.products.length) {
+                    saveToCache('cachedShopProducts', data.products);
+                    shopReady = true;
+                    renderProducts(data.products);
+                } else throw new Error('No products found');
+            }).catch(function(error) {
+                console.error('❌ Failed to load shop products:', error);
                 var cached = loadFromCache('cachedShopProducts', 48);
                 if (cached && cached.length) {
                     shopReady = true;
@@ -5781,15 +6215,17 @@
         function renderProducts(products) {
             var grid = $('#shopGrid');
             if (!grid) return;
+            console.log('🛍️ Rendering ' + products.length + ' products');
             grid.innerHTML = '';
             products.forEach(function(p, i) {
                 var el = document.createElement('div');
                 el.className = 'shop-item';
-                el.innerHTML = '<div class="shop-img-box"><img src="' + esc(p.image || '') + '" alt="" loading="lazy" style="animation-delay:' + (i * 0.05) + 's"></div>' + '<div class="shop-body">' + (p.category ? '<span class="shop-cat">' + esc(p.category) + '</span>' : '') + '<h4>' + esc(p.name) + '</h4>' + '<p class="shop-price">' + esc(p.price || '') + '</p>' + '<button class="shop-open">' + esc(p.button_text ? 'View Details' : 'Open') + '</button>' + '</div>';
+                el.innerHTML = '<div class="shop-img-box"><img src="' + esc(p.image || PLACEHOLDER) + '" alt="" loading="lazy" style="animation-delay:' + (i * 0.05) + 's"></div>' + '<div class="shop-body">' + (p.category ? '<span class="shop-cat">' + esc(p.category) + '</span>' : '') + '<h4>' + esc(p.name) + '</h4>' + '<p class="shop-price">' + esc(p.price || '') + '</p>' + '<button class="shop-open">' + esc(p.button_text ? 'View Details' : 'Open') + '</button>' + '</div>';
                 var img = el.querySelector('img');
                 img.addEventListener('error', function() {
-                    this.style.visibility = 'hidden';
+                    this.src = PLACEHOLDER;
                 });
+                loadImageWithFade(img);
                 bindTap(el.querySelector('.shop-open'), function() {
                     openProductDetail(p);
                 });
@@ -5797,9 +6233,9 @@
             });
         }
 
-        function renderShopError(msg) {
+        function renderShopError(message) {
             var grid = $('#shopGrid');
-            grid.innerHTML = '<div class="shop-note">' + SVG.warn + '<p>' + esc(msg) + '</p><button class="retry-btn" id="shopRetry">Retry</button></div>';
+            grid.innerHTML = '<div class="shop-note">' + SVG.warn + '<p>' + esc(message) + '</p><button class="retry-btn" id="shopRetry">Retry</button></div>';
             var b = $('#shopRetry');
             if (b) bindTap(b, function() {
                 loadShopContent(true);
@@ -5807,12 +6243,13 @@
         }
 
         function openProductDetail(product) {
+            console.log('🛍️ Opening product:', product.name);
             var img = $('#modalProductImage');
-            img.style.visibility = 'visible';
-            img.src = product.image || '';
+            img.src = product.image || PLACEHOLDER;
             img.onerror = function() {
-                this.style.visibility = 'hidden';
+                this.src = PLACEHOLDER;
             };
+            loadImageWithFade(img);
             $('#modalProductCategory').textContent = product.category || '';
             $('#modalProductName').textContent = product.name || '';
             $('#modalProductPrice').textContent = product.price || '';
@@ -5820,13 +6257,15 @@
             var buy = $('#modalBuyBtn');
             buy.textContent = product.button_text || 'Buy Now';
             buy.onclick = function() {
+                console.log('🛒 Button clicked for:', product.name);
                 closeModal('productModal');
-                if (window.AndroidInterface && typeof AndroidInterface.openAdbrowser === 'function') AndroidInterface.openAdbrowser(product.link || '#');
-                else openExternal(product.link || '#');
+                handleAdClick(product.link || '#');
             };
             openModal('productModal');
         }
-        window.loadShopContent = loadShopContent; /* ================= AI summary ================= */
+        window.loadShopContent = loadShopContent;
+        window.openProductDetail = openProductDetail;
+        console.log('🛍️ Shop module loaded successfully'); /* ============================================================ AI SUMMARY ============================================================ */
         var aiToken = 0,
             pulseIntervalId = null,
             pulseHideTimer = null,
@@ -5841,6 +6280,7 @@
             if (pulseIntervalId) {
                 clearInterval(pulseIntervalId);
                 pulseIntervalId = null;
+                console.log('AI Timer: Pulse Cycle Stopped.');
             }
             clearTimeout(pulseHideTimer);
         }
@@ -5875,20 +6315,11 @@
             }
             pulse();
             pulseIntervalId = setInterval(pulse, 30000);
-        }
-
-        function aiFallback() {
-            var d = currentWatchData;
-            if (!d) return '<h3>Summary</h3><p>Open a movie or series first, then tap AI Summary.</p>';
-            var html = '<h3>Plot Summary</h3><p>' + esc(d.overview || 'No overview available for this title yet.') + '</p>';
-            if (d.cast) html += '<h3>Main Cast</h3><p>' + esc(d.cast) + '</p>';
-            html += '<h3>Genres &amp; Themes</h3><p>' + esc(d.genres || 'Not specified') + '</p>';
-            html += '<h3>Reception</h3><p>Rated <strong>' + (d.rating ? d.rating.toFixed(1) : 'N/A') + '/10</strong> across ' + (d.votes || 0) + ' TMDB votes. ' + (d.rating >= 7 ? 'A well-received title worth your time.' : 'A divisive pick — judge it for yourself.') + '</p>';
-            html += '<p style="color:var(--text-secondary);font-size:12px">Offline summary built from TMDB data.</p>';
-            return html;
+            console.log('AI Timer: Pulse Cycle Started.');
         }
 
         function formatAiSummary(text) {
+            console.log('🔥 ORIGINAL TEXT:', text);
             var lines = esc(String(text || '')).split(/\r?\n/);
             var html = '',
                 inList = false;
@@ -5927,7 +6358,9 @@
                 }
             }
             if (inList) html += '</ul>';
-            return html.replace(/[*#`_~]/g, '');
+            html = html.replace(/[*#`_~]/g, '');
+            console.log('✅ FINAL HTML:', html.substring(0, 200));
+            return html;
         }
 
         function typeWriterHTML(el, html) {
@@ -5963,19 +6396,31 @@
             step();
         }
 
+        function aiFallback(d) {
+            if (!d) return '<h3>Summary</h3><p>Open a movie or series first, then tap AI Summary.</p>';
+            var html = '<h3>Plot Summary</h3><p>' + esc(d.description || 'No overview available for this title yet.') + '</p>';
+            if (d.cast) html += '<h3>Main Cast</h3><p>' + esc(d.cast) + '</p>';
+            html += '<h3>Genres &amp; Themes</h3><p>' + esc(d.genre || 'Not specified') + '</p>';
+            html += '<h3>Reception</h3><p>Rated <strong>' + (d.rating ? d.rating.toFixed(1) : 'N/A') + '/10</strong> across ' + (d.votes || 0) + ' TMDB votes. ' + (d.rating >= 7 ? 'A well-received title worth your time.' : 'A divisive pick — judge it for yourself.') + '</p>';
+            html += '<p style="color:var(--text-secondary);font-size:12px">Offline summary built from TMDB data.</p>';
+            return html;
+        }
+
         function generateMovieSummary() {
+            console.log('Generating AI summary...');
             var modal = $('#aiSummaryModal'),
                 body = $('#summaryText');
             if (!modal || !body) return;
             modal.style.display = 'flex';
             var d = currentWatchData;
             if (!d) {
-                body.innerHTML = aiFallback();
+                body.innerHTML = aiFallback(null);
                 return;
             }
-            body.innerHTML = '<div class="summary-loading"><div class="spinner"></div><p>Analyzing "' + esc(d.title) + '"...</p></div>';
+            console.log('📽️ Detected movie:', d.title);
+            body.innerHTML = '<div class="summary-loading"><div class="spinner"></div><p>Generating summary for "' + esc(d.title) + '"...</p></div>';
             var my = ++aiToken;
-            var prompt = 'Provide a concise, well-structured analysis of the movie or series "' + d.title + '".\n' + 'Known overview: ' + (d.overview || 'unknown') + '\nKnown genres: ' + (d.genres || 'unknown') + '\nKnown cast: ' + (d.cast || 'unknown') + '\n' + 'TMDB rating: ' + (d.rating || 0) + '/10.\n\n' + 'Use these exact headings ending with a colon: PLOT SUMMARY, MAIN CHARACTERS, KEY THEMES, RECEPTION. ' + 'Use short paragraphs and bullet points. Use **bold** for emphasis. Maximum 260 words.';
+            var prompt = 'Provide a concise, well-structured analysis of the movie or series "' + d.title + '".\n' + 'Known overview: ' + (d.description || 'unknown') + '\nKnown genres: ' + (d.genre || 'unknown') + '\nKnown cast: ' + (d.cast || 'unknown') + '\n' + 'TMDB rating: ' + (d.rating || 0) + '/10.\n\n' + 'Use these exact headings ending with a colon: PLOT SUMMARY, MAIN CHARACTERS, KEY THEMES, RECEPTION. ' + 'Use short paragraphs and bullet points. Use **bold** for emphasis. Maximum 260 words.';
             fetchTimeout('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + GEMINI_API_KEY, 22000, {
                 method: 'POST',
                 headers: {
@@ -5995,22 +6440,23 @@
                     },
                     systemInstruction: {
                         parts: [{
-                            text: 'You are a professional film critic. Respond only with the requested analysis, formatted clearly.'
+                            text: 'You are a professional film critic and analyst. Respond only with the analysis requested, formatted clearly.'
                         }]
                     }
                 })
             }).then(function(r) {
-                if (!r.ok) throw new Error('Gemini ' + r.status);
+                if (!r.ok) throw new Error('Gemini API error: ' + r.status);
                 return r.json();
             }).then(function(data) {
                 if (my !== aiToken) return;
                 var c = data && data.candidates && data.candidates[0];
                 var txt = c && c.content && c.content.parts && c.content.parts[0] && c.content.parts[0].text;
-                if (!txt) throw new Error('Empty');
+                if (!txt) throw new Error('No summary content generated by AI');
                 typeWriterHTML(body, formatAiSummary(txt));
-            }).catch(function() {
+            }).catch(function(error) {
+                console.error('❌ Gemini API failed:', error);
                 if (my !== aiToken) return;
-                body.innerHTML = aiFallback();
+                body.innerHTML = aiFallback(d);
             });
         }
 
@@ -6028,8 +6474,10 @@
         });
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') closeAISummary();
-        }); /* ================= boot ================= */
+        });
+        console.log('✅ AI Summary system initialized successfully'); /* ============================================================ BOOT ============================================================ */
         function boot() {
+            console.log('🚀 Page loaded, initializing videos...');
             applyImagesOffSetting();
             applyHideVideoSetting();
             syncMuteUI();
@@ -6041,9 +6489,8 @@
             try {
                 seen = localStorage.getItem('hasSeenWelcome');
             } catch (e) {}
-            if (!seen) {
-                setTimeout(showFirstTimeWelcome, 600);
-            } else {
+            if (!seen) setTimeout(showFirstTimeWelcome, 600);
+            else {
                 var shown = null;
                 try {
                     shown = sessionStorage.getItem('welcomeBackShown');
@@ -6052,8 +6499,12 @@
             }
             var hash = location.hash.replace('#', '');
             showPage(hash && PAGES.indexOf(hash) >= 0 ? hash : 'explorePage');
-            var q = new URLSearchParams(window.location.search).get('v');
+            var q = null;
+            try {
+                q = new URLSearchParams(window.location.search).get('v');
+            } catch (e) {}
             if (q) openVideoInPlayer(q);
+            setInterval(forceRevealImages, 4000);
         }
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
         else boot();
