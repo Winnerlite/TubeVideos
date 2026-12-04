@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 
-<!--hide--
+<!-- hide monetag
 <script>(function(s){s.dataset.zone='12413879',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
 
 -->
@@ -568,7 +568,11 @@ svg{display:block}
 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
 <span>Check Movie Availability</span>
 </button>
-</div>
+
+<button class="action-button" id="downloadVideoBtn" style="margin-left:18px">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 12l5 5 5-5"/><path d="M5 21h14"/></svg>
+<span>Download Mp3</span>
+</button>
 </div>
 <div id="availabilityResults" class="availability-results" style="display:none">
 <div class="availability-content">
@@ -622,7 +626,7 @@ svg{display:block}
 <label class="toggle-switch"><input type="checkbox" id="aiSummaryToggle"><span class="slider"></span></label>
 </div>
 <div class="settings-card">
-<div class="card-content"><h3>Hide Auto-Play Video</h3><p>Disable the trailer video on the home screen</p></div>
+<div class="card-content"><h3>Hide Auto-Play Video</h3><p>Disable the trailer video on the explore screen</p></div>
 <label class="toggle-switch"><input type="checkbox" id="hideVideoToggle"><span class="slider"></span></label>
 </div>
 <div class="settings-card">
@@ -651,7 +655,17 @@ svg{display:block}
 </div>
 <div class="privacy-policy-content">
 <h4>Privacy Policy</h4>
-<p>TubeTrailer(tubemax) does not collect personal data, with the exception of your email, which is used to display personalized content.</p>
+<p>TubeTrailer does not collect personal data, with the exception of your email, which is used to display personalized content.</p>
+</div>
+</div>
+
+<div class="privacy-policy-stat-card">
+<div class="privacy-policy-icon">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+</div>
+<div class="privacy-policy-content">
+<h4>Why am I seeing ads?</h4>
+<p>Ads keep TubeTrailer free while helping us improve performance, deliver reliable quality content, and build exciting new features for you.  Rest assured the ads will not reduce your enjoyment of the app.Thank you for your support! </p>
 </div>
 </div>
 </div>
@@ -676,9 +690,12 @@ svg{display:block}
 <a href="#mePage" class="nav-item" data-page="mePage">
 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.7 0 5-2.3 5-5s-2.3-5-5-5-5 2.3-5 5 2.3 5 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z"/></svg><span>Me</span>
 </a>
+
+<!-- hide shop
 <a href="#shopPage" class="nav-item" data-page="shopPage">
 <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 18c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A1.003 1.003 0 0020 4H5.21l-.94-2H1zm16 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg><span>Shop</span>
 </a>
+-->
 </div>
 
 <div class="loading" id="loading"><div class="spinner"></div><p>Loading...</p></div>
@@ -1558,6 +1575,23 @@ function showNoResults(){
 document.addEventListener('click',function(e){
   var box=$('#availabilityResults'), btn=$('#checkAvailabilityBtn');
   if(box && box.style.display==='block' && !box.contains(e.target) && btn && !btn.contains(e.target)) box.style.display='none';
+});
+
+
+
+$('#downloadVideoBtn').addEventListener('click', function() {
+  if (!currentVideoId) {
+    toast('No video selected');
+    return;
+  }
+  var ytUrl = 'https://www.youtube.com/watch?v=' + currentVideoId;
+  var title = $('#videoTitle').textContent || 'YouTube Video';
+
+  if (window.AndroidInterface && typeof AndroidInterface.openDownload === 'function') {
+    AndroidInterface.openDownload(ytUrl, title);
+  } else {
+    toast('Downloads run inside the Android app');
+  }
 });
 
 /* ================= watch (movie) ================= */
