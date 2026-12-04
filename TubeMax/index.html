@@ -480,6 +480,23 @@ svg{display:block}
 .watching-item img{height:100px}
 .nav-item{padding:7px 9px;font-size:11px}
 }
+
+
+.player-no-img-overlay {
+  position: absolute;
+  inset: 0;
+  background: #111;
+  color: #fff;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  z-index: 5;
+}
+#playerBox.images-off-active .player-no-img-overlay { display: flex; }
+#playerBox.images-off-active iframe { visibility: hidden; }
 </style>
 </head>
 <body>
@@ -555,11 +572,21 @@ svg{display:block}
 </div>
 
 <div id="playerPage" class="page">
-<div id="backToExplore">
-<svg viewBox="0 0 24 24"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg>
-</div>
-<div class="fixed-player"><div class="video-frame"><iframe id="ytplayer" allowfullscreen allow="autoplay; encrypted-media"></iframe></div></div>
-<div class="scrollable-content">
+  <div id="backToExplore">
+    <svg viewBox="0 0 24 24"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg>
+  </div>
+  <div class="fixed-player">
+    <div class="video-frame player-box" id="playerBox">
+      <iframe id="ytplayer" allowfullscreen allow="autoplay; encrypted-media"></iframe>
+      <div class="player-no-img-overlay" id="playerNoImgOverlay" onclick="playWithImagesOff()">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="48" height="48">
+          <path d="M8 5v14l11-7z"/>
+        </svg>
+        <span>Images Off • Tap to load video</span>
+      </div>
+    </div>
+  </div>
+  <div class="scrollable-content">
 <div class="video-info-container">
 <h1 id="videoTitle">Loading...</h1>
 <div class="video-stats"><span id="viewCount">...</span><span>&bull;</span><span id="uploadDate">...</span><span>&bull;</span><span id="likeCount">...</span></div>
@@ -1425,16 +1452,12 @@ function playVideo(videoId,title,thumb){
   openVideoInPlayer(videoId);
 }
 window.playVideo=playVideo;
-function openVideoInPlayer(videoId){
-  currentVideoId=videoId;
-  showPage('playerPage');
-  var f=$('#ytplayer');
-  if(f) f.src='https://www.youtube.com/embed/'+videoId+'?autoplay=1&mute=0&rel=0&modestbranding=1&controls=1&playsinline=1&enablejsapi=1';
-  $('#availabilityResults').style.display='none';
-  fetchVideoDetails(videoId);
-  fetchRelatedVideos(videoId);
-  restartBackArrowTimer();
-}
+
+function openVideoInPlayer(videoId) { currentVideoId = videoId; showPage('playerPage'); var avail = document.getElementById('availabilityResults'); if (avail) avail.style.display = 'none'; fetchVideoDetails(videoId); fetchRelatedVideos(videoId); var off = false; try { off = localStorage.getItem('imagesOff') === 'true'; } catch (e) {} var box = document.getElementById('playerBox'); var f = document.getElementById('ytplayer'); var src = 'https://www.youtube.com/embed/' + videoId + '?autoplay=1&mute=0&rel=0&modestbranding=1&controls=1&playsinline=1&enablejsapi=1'; if (f) { if (off) { f.removeAttribute('src'); f.dataset.pendingSrc = src; if (box) box.classList.add('images-off-active'); } else { delete f.dataset.pendingSrc; if (box) box.classList.remove('images-off-active'); f.src = src; } } restartBackArrowTimer(); 
+} 
+
+
+
 window.openVideoInPlayer=openVideoInPlayer;
 function fetchVideoDetails(videoId){
   $('#videoTitle').textContent='Loading...';
@@ -1592,7 +1615,7 @@ $('#downloadVideoBtn').addEventListener('click', function() {
   if (window.AndroidInterface && typeof AndroidInterface.openDownload === 'function') {
     AndroidInterface.openDownload(ytUrl, title);
   } else {
-    toast('Downloads run inside the Android app');
+    toast('Update the app to use this feature');
   }
 });
 
@@ -1661,6 +1684,11 @@ function aiBtnHTML(){
   return '<button id="aiSummaryBtn" class="ai-summary-btn" onclick="generateMovieSummary()" aria-label="AI Summary">' +
     SVG.spark + '<span>AI Summary</span></button>';
 }
+
+
+function playWithImagesOff() { var box = document.getElementById('playerBox'); var iframe = document.getElementById('ytplayer'); // lowercase 'p' if (box) box.classList.add('force-play'); if (iframe && iframe.dataset.pendingSrc) { iframe.src = iframe.dataset.pendingSrc; delete iframe.dataset.pendingSrc; 
+} 
+
 
 
 
@@ -2243,6 +2271,7 @@ document.addEventListener('visibilitychange',function(){
     toast('Images '+(this.checked?'disabled':'enabled'));
   });
 })();
+
 function applyImagesOffSetting(){
   var off=false;
   try{ off=localStorage.getItem('imagesOff')==='true'; }catch(e){}
