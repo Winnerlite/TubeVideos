@@ -1604,20 +1604,75 @@ document.addEventListener('click',function(e){
 
 
 
-$('#downloadVideoBtn').addEventListener('click', function() {
-  if (!currentVideoId) {
-    toast('No video selected');
-    return;
-  }
-  var ytUrl = 'https://www.youtube.com/watch?v=' + currentVideoId;
-  var title = $('#videoTitle').textContent || 'YouTube Video';
+(function(){
+  var btn=$('#downloadVideoBtn'), label=btn.querySelector('span'), orig=label.textContent;
+  var KEY='dlLimit', MAX=5, WINDOW=5*3600000, FAST=3000, LOCK=10*60000, POLL=15000;
+  var SWITCH_URL='https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/TubeMax/download_switch.json';
+  var killed=false, timer=null;
 
-  if (window.AndroidInterface && typeof AndroidInterface.openDownload === 'function') {
-    AndroidInterface.openDownload(ytUrl, title);
-  } else {
-    toast('Update the app to use this feature');
+  function load(){ try{ return JSON.parse(localStorage.getItem(KEY))||{}; }catch(e){ return {}; } }
+  function save(s){ try{ localStorage.setItem(KEY,JSON.stringify(s)); }catch(e){} }
+  function state(){
+    var s=load(), now=Date.now();
+    s.taps=(s.taps||[]).filter(function(t){ return now-t<WINDOW; });
+    var until=(s.lockUntil>now)?s.lockUntil:0;
+    if(s.taps.length>=MAX) until=Math.max(until,s.taps[0]+WINDOW);
+    s.until=until; return s;
   }
-});
+  function fmt(ms){ var m=Math.ceil(ms/60000); return m>=60?Math.floor(m/60)+'h '+(m%60)+'m':m+'m'; }
+  function refresh(){
+    clearTimeout(timer);
+    if(killed){ btn.disabled=true; label.textContent='Unavailable'; return; }
+    var left=state().until-Date.now();
+    if(left>0){
+      btn.disabled=true; label.textContent='Try again in '+fmt(left);
+      timer=setTimeout(refresh,Math.min(left,30000));
+    } else { btn.disabled=false; label.textContent=orig; }
+  }
+
+  // fresh GitHub check (unique URL + no-store to dodge caches); fails open on network error
+  function checkSwitch(ms){
+    return fetchTimeout(SWITCH_URL+'?t='+Date.now()+'_'+Math.random().toString(36).slice(2),ms||6000,{cache:'no-store'})
+      .then(function(r){ if(!r.ok) return {}; return r.json(); })
+      .then(function(d){ killed=(d && d.download_enabled===false); refresh(); })
+      .catch(function(){});
+  }
+
+  btn.addEventListener('click',function(){
+    if(!currentVideoId){ toast('No video selected'); return; }
+    // re-check GitHub at the moment of the tap, so a change applies instantly
+    checkSwitch(3000).then(function(){
+      if(killed){ toast('Downloads are temporarily unavailable'); return; }
+      var s=state(), now=Date.now();
+      if(s.until>now){ refresh(); return; }
+
+      var last=s.taps[s.taps.length-1];
+      if(last && now-last<FAST){
+        s.lockUntil=now+LOCK; save(s); refresh();
+        toast('Too many taps. Locked for 10 minutes.');
+        return;
+      }
+
+      s.taps.push(now); save(s); refresh();
+
+      var ytUrl='https://www.youtube.com/watch?v='+currentVideoId;
+      var title=$('#videoTitle').textContent||'YouTube Video';
+      if(window.AndroidInterface && typeof AndroidInterface.openDownload==='function')
+        AndroidInterface.openDownload(ytUrl,title);
+      else toast('Update the app to use this feature');
+    });
+  });
+
+  // keep the button in sync while the player page is open
+  setInterval(function(){
+    var p=$('.page.active');
+    if(p && p.id==='playerPage' && !document.hidden) checkSwitch();
+  },POLL);
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden) checkSwitch(); });
+
+  checkSwitch();
+  refresh();
+})();
 
 /* ================= watch (movie) ================= */
 var ADS=[
@@ -1686,8 +1741,8 @@ function aiBtnHTML(){
 }
 
 
-function playWithImagesOff() { var box = document.getElementById('playerBox'); var iframe = document.getElementById('ytplayer'); // lowercase 'p' if (box) box.classList.add('force-play'); if (iframe && iframe.dataset.pendingSrc) { iframe.src = iframe.dataset.pendingSrc; delete iframe.dataset.pendingSrc; 
-} 
+function playWithImagesOff() { var box = document.getElementById('playerBox'); var f = document.getElementById('ytplayer'); if (box) box.classList.remove('images-off-active'); if (f && f.dataset.pendingSrc) { f.src = f.dataset.pendingSrc; delete f.dataset.pendingSrc; } 
+}
 
 
 
