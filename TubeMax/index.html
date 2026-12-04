@@ -3,6 +3,10 @@
 <head>
 
 
+<script>(function(s){s.dataset.zone='12413879',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
+
+
+
 <!-- clarity -->
      <script type="text/javascript">
     (function(c,l,a,r,i,t,y){
@@ -505,7 +509,7 @@ svg{display:block}
 
 <div class="video-ad-wrapper">
 <div class="adPlayer">
-<div class="app-name-overlay">tubetrailer</div>
+<div class="app-name-overlay">tubeMAX</div>
 <div id="videoLoader" class="video-loader"><div class="wave-dots"><span></span><span></span><span></span><span></span><span></span></div></div>
 <video id="vidA" autoplay muted playsinline></video>
 <video id="vidB" muted playsinline style="opacity:0"></video>
@@ -647,7 +651,7 @@ svg{display:block}
 </div>
 <div class="privacy-policy-content">
 <h4>Privacy Policy</h4>
-<p>TubeTrailer does not collect personal data, with the exception of your email, which is used to display personalized content.</p>
+<p>TubeTrailer(tubemax) does not collect personal data, with the exception of your email, which is used to display personalized content.</p>
 </div>
 </div>
 </div>
@@ -723,7 +727,7 @@ svg{display:block}
 </div></div>
 
 <div id="firstTimeWelcomeModal" class="modal"><div class="welcome-modal-content">
-<div class="welcome-modal-header"><h2>Welcome to TubeTrailer</h2><p>Your pocket cinema for trailers &amp; movies</p></div>
+<div class="welcome-modal-header"><h2>Welcome to TubeMAX</h2><p>Your pocket cinema for trailers &amp; movies</p></div>
 <div class="welcome-features">
 <div class="feature-item">
 <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div>
@@ -1470,6 +1474,7 @@ function fetchRelatedVideos(videoId){
     grid.appendChild(d);
   });
 }
+
 var backArrowTimer=null;
 function restartBackArrowTimer(){
   var b=$('#backToExplore');
@@ -1478,10 +1483,15 @@ function restartBackArrowTimer(){
   clearTimeout(backArrowTimer);
   backArrowTimer=setTimeout(function(){ b.classList.add('hidden'); },5000);
 }
-document.addEventListener('click',function(){
+function onPlayerActivity(){
   var p=$('.page.active');
   if(p && p.id==='playerPage') restartBackArrowTimer();
+}
+['click','touchstart','touchmove','scroll','mousemove'].forEach(function(evt){
+  document.addEventListener(evt,onPlayerActivity,{passive:true});
 });
+window.addEventListener('scroll',onPlayerActivity,{passive:true});
+
 
 /* ================= availability ================= */
 var activeAvailabilityLinks=[];
@@ -1604,11 +1614,20 @@ function wireAdOverlay(){
 }
 function posterOverlayHTML(){
   return '<div id="posterOverlay"><img id="posterImg" alt="">'+
-    '<button class="poster-play" onclick="loadVastOverlay()" aria-label="Play">'+SVG.play+'</button></div>';
+    '<button class="poster-play" onclick="startPlayback()" aria-label="Play">'+SVG.play+'</button></div>';
 }
+function startPlayback(){
+  if (window.__playback && window.PlayerEngine) PlayerEngine.start(window.__playback);
+}
+window.startPlayback = startPlayback;
+
 function aiBtnHTML(){
-  return '<div class="ai-summary-btn" id="aiSummaryBtn" onclick="generateMovieSummary()">'+SVG.info+'<span>AI Summary</span></div>';
+  return '<button id="aiSummaryBtn" class="ai-summary-btn" onclick="generateMovieSummary()" aria-label="AI Summary">' +
+    SVG.spark + '<span>AI Summary</span></button>';
 }
+
+
+
 function openWatchPageWithContent(id,type){
   type=type||'movie';
   clearWatchTimers();
@@ -1617,13 +1636,16 @@ function openWatchPageWithContent(id,type){
   var content=$('#watchContent');
   var videoUrl='https://vidsrc.to/embed/'+type+'/'+id;
   var proxyVideoUrl=PROXY_URL+'?url='+encodeURIComponent(videoUrl);
-  content.innerHTML=
-    backBtnHTML('tvPage')+adOverlayHTML()+
-    '<div id="videoContainer"><div class="video-frame"><iframe src="'+proxyVideoUrl+'" allowfullscreen></iframe>'+posterOverlayHTML()+'</div></div>'+
-    aiBtnHTML()+
-    '<div class="video-helper-note">If the video doesn\'t load, try again later.</div>'+
-    '<div id="downloadButtonContainer"></div>'+
-    '<div class="videoContentWrapper"><div class="spinner" style="width:36px;height:36px;border-width:4px"></div></div>';
+  content.innerHTML =
+  backBtnHTML('tvPage') + adOverlayHTML() +
+  '<div id="videoContainer"><div class="video-frame"><iframe id="movieFrame" allowfullscreen allow="autoplay; encrypted-media; fullscreen" style="width:100%;height:250px;border-radius:8px;display:block;border:none;"></iframe>' + posterOverlayHTML() + '</div></div>' +
+  aiBtnHTML() +
+  '<div class="video-helper-note">If the video doesn\'t load, try again later.</div>' +
+  '<div id="peBarHost"></div>' +
+  '<div id="downloadButtonContainer"></div>' +
+  '<div class="videoContentWrapper"><div class="spinner" style="width:36px;height:36px;border-width:4px"></div></div>';
+
+window.__playback = { type: type, id: id, frame: 'movieFrame', container: 'videoContainer' };
   wireAdOverlay();
   setAiButtonDisplay(localStorage.getItem('aiSummaryEnabled')!=='false');
   startAiButtonTimer();
@@ -1732,15 +1754,18 @@ function openTVSeries(tvId){
   clearWatchTimers();
   showPage('watchPage');
   var content=$('#watchContent');
-  var src='https://vidsrc.me/embed/tv?tmdb='+tvId+'&season=1&episode=1';
-  content.innerHTML=
-    backBtnHTML('tvPage')+
-    '<div class="video-container"><div class="video-frame"><iframe id="tvFrame" src="'+src+'" allowfullscreen></iframe>'+posterOverlayHTML()+'</div></div>'+
-    aiBtnHTML()+
-    '<div class="video-helper-note">If the video doesn\'t load, try again later.</div>'+
-    '<div class="series-info"><div class="spinner" style="width:36px;height:36px;border-width:4px"></div></div>'+
-    '<div class="season-selector" id="seasonBar" style="display:none"><select id="seasonSelect"></select><button id="loadSeasonBtn">Load Episodes</button></div>'+
-    '<div id="episodeList"></div>';
+ 
+  content.innerHTML =
+  backBtnHTML('tvPage') +
+  '<div class="video-container"><div class="video-frame"><iframe id="tvFrame" allowfullscreen allow="autoplay; encrypted-media; fullscreen"></iframe>' + posterOverlayHTML() + '</div></div>' +
+  aiBtnHTML() +
+  '<div class="video-helper-note">If the video doesn\'t load, try again later.</div>' +
+  '<div id="peBarHost"></div>' +
+  '<div class="series-info"><div class="spinner" style="width:36px;height:36px;border-width:4px"></div></div>' +
+  '<div class="season-selector" id="seasonBar" style="display:none"><select id="seasonSelect"></select><button id="loadSeasonBtn">Load Episodes</button></div>' +
+  '<div id="episodeList"></div>';
+
+window.__playback = { type:'tv', id:tvId, season:1, episode:1, frame:'tvFrame', container:content.querySelector('.video-container') };
   setAiButtonDisplay(localStorage.getItem('aiSummaryEnabled')!=='false');
   startAiButtonTimer();
   Promise.all([
@@ -1814,13 +1839,13 @@ function changeSeason(tvId,seasonNumber){
   });
 }
 window.changeSeason=changeSeason;
+
+
 function loadTVEpisode(tvId,season,episode){
-  var f=$('#tvFrame');
-  if(f){
-    f.src='https://vidsrc.me/embed/tv?tmdb='+tvId+'&season='+season+'&episode='+episode;
-    window.scrollTo(0,0);
-    toast('Playing S'+season+' • E'+episode);
-  }
+  window.__playback = { type:'tv', id:tvId, season:season, episode:episode, frame:'tvFrame', container:document.querySelector('.video-container') };
+  if (window.PlayerEngine) PlayerEngine.start(window.__playback);
+  window.scrollTo(0,0);
+  toast('Playing S'+season+' • E'+episode);
 }
 window.loadTVEpisode=loadTVEpisode;
 
@@ -2193,6 +2218,8 @@ function applyImagesOffSetting(){
       s.id=id;
       s.textContent='.thumb-box img,.poster-box img,.shop-img-box img,#nowPlayingImg,.channel-avatar,.cast-row img,.related-row img,.watching-item img,#posterImg,#modalProductImage{display:none!important}'+
         '.card,.movie-card,.video-card,.watching-item,.shop-item{background:#222!important}';
+        s.textContent='.thumb-box img,.poster-box img,.shop-img-box img,#nowPlayingImg,.channel-avatar,.cast-row img,.related-row img,.watching-item img,#posterImg,#modalProductImage,.search-result-item img{display:none!important}'+
+  '.card,.movie-card,.video-card,.watching-item,.shop-item{background:#222!important}';
       document.head.appendChild(s);
     }
   } else if(existing && existing.parentNode){ existing.parentNode.removeChild(existing); }
@@ -2230,15 +2257,50 @@ function triggerUpdateCheck(){
   else setTimeout(function(){ toast('You are on the latest web version'); },900);
 }
 window.triggerUpdateCheck=triggerUpdateCheck;
-$('#supportForm').addEventListener('submit',function(e){
+
+var TELEGRAM_CONFIG_URL = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/Premiumtrailer/Web3emailpay.json';
+
+$('#supportForm').addEventListener('submit', function(e) {
   e.preventDefault();
-  var form=e.target, field=$('#messageField');
-  var original=field.value;
-  field.value='From TubeTrailer\n'+original;
-  fetch('https://api.web3forms.com/submit',{method:'POST',body:new FormData(form)}).then(function(r){
-    if(r.ok){ toast('Thanks! Your message has been sent.'); closeModal('supportModal'); form.reset(); }
-    else{ field.value=original; toast('Failed to send. Try again.'); }
-  }).catch(function(){ field.value=original; toast('Network error.'); });
+  var form = e.target;
+  var email = form.querySelector('input[name="email"]').value.trim();
+  var msg = $('#messageField').value.trim();
+  var btn = form.querySelector('button[type="submit"]');
+  if (!msg) return;
+
+  btn.disabled = true;
+
+  fetchTimeout(TELEGRAM_CONFIG_URL + '?t=' + Date.now(), 10000)
+    .then(function(r) { return r.json(); })
+    .then(function(cfg) {
+      var token = cfg && cfg.telegram_bot_token;
+      var chatId = cfg && cfg.telegram_chat_id;
+      if (!token || !chatId) throw new Error('Missing Telegram config');
+
+      var text = '📩 From TubeMax\n' + (email ? 'Email: ' + email + '\n' : '') + '\n' + msg;
+
+      return fetchTimeout('https://api.telegram.org/bot' + token + '/sendMessage', 12000, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: text })
+      });
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d && d.ok) {
+        toast('Thanks! Your message has been sent.');
+        closeModal('supportModal');
+        form.reset();
+      } else {
+        toast('Failed to send. Try again.');
+      }
+    })
+    .catch(function() {
+      toast('Network error. Try again.');
+    })
+    .then(function() {
+      btn.disabled = false;
+    });
 });
 
 /* ================= shop ================= */
@@ -2616,5 +2678,253 @@ var sc_security="0bf9b7d3";
 </script>
 <script type="text/javascript" src="https://www.statcounter.com/counter/counter.js" async></script>
 <noscript><div class="statcounter"><a title="Web Analytics" href="https://statcounter.com/" target="_blank"><img class="statcounter" src="https://c.statcounter.com/13118904/0/0bf9b7d3/1/" alt="Web Analytics" referrerPolicy="no-referrer-when-downgrade"></a></div></noscript>
+
+
+
+
+
+<script>
+/* ═══════════════════════════════════════════════════════════
+   PLAYER ENGINE — port of MovieActivity.java multi-source logic
+   Remote mirror list + 10s auto-failover + manual server switch
+   ═══════════════════════════════════════════════════════════ */
+var PlayerEngine = (function () {
+  'use strict';
+
+  var CONFIG_URL = 'https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/player_config.json';
+  var CACHE_KEY  = 'playerConfigCache';
+  var CACHE_TTL  = 30 * 60 * 1000;   // same 30 min as Java
+  var TIMEOUT    = 10000;            // same 10s as Java
+
+  var movieBases = ['https://vidsrc.to/embed/movie/'];
+  var tvTemplates = [
+    'https://vidsrc.me/embed/tv?tmdb={id}&season={s}&episode={e}',
+    'https://vidsrc.xyz/embed/tv/{id}/{s}-{e}',
+    'https://vidsrc.cc/v2/embed/tv/{id}/{s}/{e}'
+  ];
+
+  var state = { sources: [], index: 0, timer: null, frame: null, box: null, opts: null, done: false };
+
+  /* ---------- remote config (fetchVidsrcConfig) ---------- */
+  function loadConfig() {
+    try {
+      var raw = localStorage.getItem(CACHE_KEY);
+      if (raw) {
+        var c = JSON.parse(raw);
+        if (Date.now() - c.t < CACHE_TTL && c.bases && c.bases.length) {
+          movieBases = c.bases;
+          if (c.tv && c.tv.length) tvTemplates = c.tv;
+          console.log('🎬 PlayerEngine: config from cache (' + movieBases.length + ' mirrors)');
+          return;
+        }
+      }
+    } catch (e) {}
+
+    fetch(CONFIG_URL + '?t=' + Date.now())
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var arr = j && j.vidsrc_urls;
+        if (arr && arr.length) {
+          movieBases = arr;
+          if (j.vidsrc_tv_urls && j.vidsrc_tv_urls.length) tvTemplates = j.vidsrc_tv_urls;
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), bases: movieBases, tv: tvTemplates }));
+          } catch (e) {}
+          console.log('✅ PlayerEngine: loaded ' + movieBases.length + ' mirrors from GitHub');
+        }
+      })
+      .catch(function (e) { console.warn('⚠️ PlayerEngine: config fetch failed, using defaults', e); });
+  }
+
+  /* ---------- source builders ---------- */
+  /* ---------- source builders ---------- */
+  function buildSources(o) {
+    var out = [], i, u;
+    if (o.type === 'tv') {
+      for (i = 0; i < tvTemplates.length; i++) {
+        u = tvTemplates[i].replace('{id}', o.id).replace('{s}', o.season || 1).replace('{e}', o.episode || 1);
+        out.push(u);
+      }
+      for (i = 0; i < movieBases.length; i++) {
+        if (movieBases[i].indexOf('/movie/') > -1) {
+          out.push(movieBases[i].replace('/movie/', '/tv/') + o.id + '/' + (o.season || 1) + '-' + (o.episode || 1));
+        }
+      }
+    } else {
+      for (i = 0; i < movieBases.length; i++) {
+        out.push(movieBases[i] + o.id);
+      }
+      out.push('https://vidsrc.me/embed/movie?tmdb=' + o.id);
+    }
+    // dedupe & skip mirrors redirecting to vidsrc.dev
+    var seen = {}, uniq = [];
+    for (i = 0; i < out.length; i++) {
+      if (/vidsrc\.(me|to|dev)/i.test(out[i])) continue;
+      if (!seen[out[i]]) {
+        seen[out[i]] = 1;
+        uniq.push(out[i]);
+      }
+    }
+    return uniq;
+  }
+
+  /* ---------- buffering / status UI ---------- */
+  function ensureUI() {
+    if (document.getElementById('peStyle')) return;
+    var s = document.createElement('style');
+    s.id = 'peStyle';
+    s.textContent =
+      '.pe-buff{position:absolute;top:0;left:0;width:100%;height:100%;background:#000;z-index:14;' +
+      'display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;' +
+      'font-family:Poppins,sans-serif;transition:opacity .4s ease}' +
+      '.pe-buff.hide{opacity:0;pointer-events:none}' +
+      '.pe-spin{width:38px;height:38px;border:4px solid rgba(255,255,255,.18);border-top-color:#d81b60;' +
+      'border-radius:50%;animation:peSpin 1s linear infinite;margin-bottom:12px}' +
+      '@keyframes peSpin{to{transform:rotate(360deg)}}' +
+      '.pe-txt{font-size:12.5px;color:#b0b0b0}' +
+      '.pe-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;' +
+      'padding:9px 12px;margin:8px 0;background:#141418;border:1px solid #2a2a2a;border-radius:10px;' +
+      'font-family:Poppins,sans-serif}' +
+      '.pe-bar span{font-size:11.5px;color:#888}' +
+      '.pe-btn{background:#d81b60;color:#fff;border:none;padding:7px 14px;border-radius:16px;' +
+      'font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap}' +
+      '.pe-btn.ghost{background:transparent;border:1px solid #d81b60;color:#d81b60}' +
+      '.pe-fail{position:absolute;top:0;left:0;width:100%;height:100%;background:#000;z-index:15;' +
+      'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;' +
+      'color:#b0b0b0;font-size:13px;font-family:Poppins,sans-serif;text-align:center;padding:16px}';
+    document.head.appendChild(s);
+  }
+
+  function buffering(show, text) {
+    if (!state.box) return;
+    var b = state.box.querySelector('.pe-buff');
+    if (show) {
+      if (!b) {
+        b = document.createElement('div');
+        b.className = 'pe-buff';
+        b.innerHTML = '<div class="pe-spin"></div><div class="pe-txt"></div>';
+        state.box.appendChild(b);
+      }
+      b.classList.remove('hide');
+      b.querySelector('.pe-txt').textContent = text || 'Loading…';
+    } else if (b) {
+      b.classList.add('hide');
+    }
+  }
+
+  function statusBar() {
+    if (!state.box || !state.box.parentNode) return;
+    var bar = document.getElementById('peBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'peBar';
+      bar.className = 'pe-bar';
+      bar.innerHTML = '<span id="peLabel"></span><button class="pe-btn ghost" id="peNext">Switch server</button>';
+      var host = document.getElementById('peBarHost');
+if (host) host.appendChild(bar);
+else var host = document.getElementById('peBarHost');
+if (host) host.appendChild(bar);
+else state.box.parentNode.insertBefore(bar, state.box.nextSibling);
+
+
+      document.getElementById('peNext').addEventListener('click', function () { next(true); });
+    }
+    document.getElementById('peLabel').textContent =
+      'Server ' + (state.index + 1) + ' of ' + state.sources.length;
+  }
+
+  function fail() {
+    console.error('❌ PlayerEngine: all mirrors failed');
+    buffering(false);
+    if (!state.box) return;
+    var f = document.createElement('div');
+    f.className = 'pe-fail';
+    f.innerHTML = '<div>Stream unavailable on all servers.</div><button class="pe-btn" id="peRetry">Try again</button>';
+    state.box.appendChild(f);
+    document.getElementById('peRetry').addEventListener('click', function () {
+      f.parentNode.removeChild(f);
+      state.index = 0; state.done = false;
+      loadCurrent();
+    });
+    if (typeof showToast === 'function') showToast('Stream unavailable');
+  }
+
+  /* ---------- core failover (loadNextSource) ---------- */
+  function loadCurrent() {
+    clearTimeout(state.timer);
+    if (state.index >= state.sources.length) { fail(); return; }
+
+    var url = state.sources[state.index];
+    console.log('▶️ PlayerEngine: trying server ' + (state.index + 1) + '/' + state.sources.length, url);
+    buffering(true, 'Loading server ' + (state.index + 1) + ' of ' + state.sources.length + '…');
+    statusBar();
+
+    state.frame.onload = function () {
+      if (state.done) return;
+      state.done = true;
+      clearTimeout(state.timer);
+      console.log('✅ PlayerEngine: server ' + (state.index + 1) + ' responded');
+      setTimeout(function () { buffering(false); }, 900);
+    };
+
+    state.frame.src = url;
+
+    state.timer = setTimeout(function () {
+      if (!state.done) {
+        console.warn('⏱️ PlayerEngine: server ' + (state.index + 1) + ' timed out, failing over');
+        next(false);
+      }
+    }, TIMEOUT);
+  }
+
+  function next(manual) {
+    clearTimeout(state.timer);
+    state.done = false;
+    state.index++;
+    if (state.index >= state.sources.length) {
+      if (manual) { state.index = 0; }   // manual switch wraps around
+      else { fail(); return; }
+    }
+    loadCurrent();
+  }
+
+  /* ---------- public ---------- */
+  function start(opts) {
+  ensureUI();
+  state.opts    = opts;
+  state.frame   = (typeof opts.frame === 'string') ? document.getElementById(opts.frame) : opts.frame;
+  state.box     = (typeof opts.container === 'string') ? document.getElementById(opts.container) : opts.container;
+  state.sources = buildSources(opts);
+  state.index   = 0;
+  state.done    = false;
+
+  if (!state.frame || !state.box) { console.error('PlayerEngine: missing frame/container', opts); return; }
+  if (getComputedStyle(state.box).position === 'static') state.box.style.position = 'relative';
+
+  var poster = document.getElementById('posterOverlay');
+  if (poster && poster.parentNode) poster.parentNode.removeChild(poster);
+  var vast = document.getElementById('vastOverlay');
+  if (vast && vast.parentNode) vast.parentNode.removeChild(vast);
+
+  console.log('🎬 PlayerEngine start:', opts.type, opts.id, '| ' + state.sources.length + ' sources');
+  loadCurrent();
+}
+
+  function stop() {
+    clearTimeout(state.timer);
+    state.done = true;
+    if (state.frame) state.frame.src = 'about:blank';
+    var bar = document.getElementById('peBar');
+    if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+  }
+
+  loadConfig();
+  return { start: start, stop: stop, reloadConfig: loadConfig };
+})();
+window.PlayerEngine = PlayerEngine;
+</script>
+
+
+
 </body>
 </html>
