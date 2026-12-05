@@ -1606,74 +1606,70 @@ document.addEventListener('click',function(e){
 
 
 (function(){
-  var btn=$('#downloadVideoBtn'), label=btn.querySelector('span'), orig=label.textContent;
-  var KEY='dlLimit', MAX=5, WINDOW=5*3600000, FAST=3000, LOCK=10*60000, POLL=15000;
+  var btn=$('#downloadVideoBtn'), label=btn.querySelector('span');
   var SWITCH_URL='https://raw.githubusercontent.com/Winnerlite/TubeVideos/refs/heads/main/TubeMax/download_switch.json';
-  var killed=false, timer=null;
+  var POLL=15000, cfg={}, killed=false, timer=null;
 
-  function load(){ try{ return JSON.parse(localStorage.getItem(KEY))||{}; }catch(e){ return {}; } }
-  function save(s){ try{ localStorage.setItem(KEY,JSON.stringify(s)); }catch(e){} }
-  function state(){
-    var s=load(), now=Date.now();
-    s.taps=(s.taps||[]).filter(function(t){ return now-t<WINDOW; });
-    var until=(s.lockUntil>now)?s.lockUntil:0;
-    if(s.taps.length>=MAX) until=Math.max(until,s.taps[0]+WINDOW);
-    s.until=until; return s;
+  function txt(k,d){ return (cfg && cfg[k]) || d; }
+  function AI(){ return window.AndroidInterface; }
+  function hasNative(){ return !!(AI() && typeof AI().getDownloadLockMs==='function'); }
+  function leftMs(){
+    if(!hasNative()) return 0;
+    try{ return Number(AI().getDownloadLockMs())||0; }catch(e){ return 0; }
   }
   function fmt(ms){ var m=Math.ceil(ms/60000); return m>=60?Math.floor(m/60)+'h '+(m%60)+'m':m+'m'; }
+
   function refresh(){
     clearTimeout(timer);
-    if(killed){ btn.disabled=true; label.textContent='Unavailable'; return; }
-    var left=state().until-Date.now();
+    if(killed){ btn.disabled=true; label.textContent=txt('unavailable_text','Unavailable'); return; }
+    var left=leftMs();
     if(left>0){
-      btn.disabled=true; label.textContent='Try again in '+fmt(left);
+      btn.disabled=true;
+      label.textContent=txt('wait_text','Try again in')+' '+fmt(left);
       timer=setTimeout(refresh,Math.min(left,30000));
-    } else { btn.disabled=false; label.textContent=orig; }
+    } else {
+      btn.disabled=false;
+      label.textContent=txt('button_text','Download MP3');
+    }
   }
 
-  // fresh GitHub check (unique URL + no-store to dodge caches); fails open on network error
+  // fetch the JSON, keep it for the page, and hand it to the app
   function checkSwitch(ms){
     return fetchTimeout(SWITCH_URL+'?t='+Date.now()+'_'+Math.random().toString(36).slice(2),ms||6000,{cache:'no-store'})
-      .then(function(r){ if(!r.ok) return {}; return r.json(); })
-      .then(function(d){ killed=(d && d.download_enabled===false); refresh(); })
-      .catch(function(){});
+      .then(function(r){ return r.ok ? r.text() : null; })
+      .then(function(t){
+        if(!t) return;
+        cfg=JSON.parse(t)||{};
+        killed=(cfg.download_enabled===false);
+        if(hasNative() && typeof AI().setDownloadConfig==='function') AI().setDownloadConfig(t);
+        refresh();
+      }).catch(function(){});
   }
 
   btn.addEventListener('click',function(){
     if(!currentVideoId){ toast('No video selected'); return; }
-    // re-check GitHub at the moment of the tap, so a change applies instantly
     checkSwitch(3000).then(function(){
-      if(killed){ toast('Downloads are temporarily unavailable'); return; }
-      var s=state(), now=Date.now();
-      if(s.until>now){ refresh(); return; }
-
-      var last=s.taps[s.taps.length-1];
-      if(last && now-last<FAST){
-        s.lockUntil=now+LOCK; save(s); refresh();
-        toast('Too many taps. Locked for 10 minutes.');
-        return;
-      }
-
-      s.taps.push(now); save(s); refresh();
-
-      var ytUrl='https://www.youtube.com/watch?v='+currentVideoId;
-      var title=$('#videoTitle').textContent||'YouTube Video';
-      if(window.AndroidInterface && typeof AndroidInterface.openDownload==='function')
-        AndroidInterface.openDownload(ytUrl,title);
-      else toast('Update the app to use this feature');
+      if(killed){ toast(txt('msg_unavailable','Downloads are temporarily unavailable')); return; }
+      var a=AI();
+      if(!(a && typeof a.openDownload==='function')){ toast('Update the app to use this feature'); return; }
+      var res=a.openDownload('https://www.youtube.com/watch?v='+currentVideoId, $('#videoTitle').textContent||'YouTube Video');
+      if(res===1) toast(txt('msg_limit','Download limit reached. Try again later.'));
+      else if(res===2) toast(txt('msg_fast','Too many taps. Please wait.'));
+      refresh();
     });
   });
 
-  // keep the button in sync while the player page is open
   setInterval(function(){
     var p=$('.page.active');
     if(p && p.id==='playerPage' && !document.hidden) checkSwitch();
   },POLL);
-  document.addEventListener('visibilitychange',function(){ if(!document.hidden) checkSwitch(); });
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden){ refresh(); checkSwitch(); } });
+  window.addEventListener('focus',refresh);
 
   checkSwitch();
   refresh();
 })();
+
 
 /* ================= watch (movie) ================= */
 var ADS=[
@@ -3046,7 +3042,6 @@ else state.box.parentNode.insertBefore(bar, state.box.nextSibling);
 })();
 window.PlayerEngine = PlayerEngine;
 </script>
-
 
 
 </body>
