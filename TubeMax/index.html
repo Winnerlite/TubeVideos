@@ -1063,6 +1063,7 @@ function showPage(pageId){
 }
 function switchTab(id){ showPage(id); }
 function exitTo(id){
+if (window.AndroidInterface && AndroidInterface.setPlayerActive) AndroidInterface.setPlayerActive(false);
   var c=$('#watchContent');
   if(c){ c.innerHTML=''; }
   clearWatchTimers();
@@ -1751,6 +1752,7 @@ function openWatchPageWithContent(id,type){
   type=type||'movie';
   clearWatchTimers();
   showPage('watchPage');
+  if (window.AndroidInterface && AndroidInterface.setPlayerActive) AndroidInterface.setPlayerActive(true);
   currentMedia=null;
   var content=$('#watchContent');
   var videoUrl='https://vidsrc.to/embed/'+type+'/'+id;
@@ -1872,6 +1874,7 @@ window.addEventListener('message',function(e){
 function openTVSeries(tvId){
   clearWatchTimers();
   showPage('watchPage');
+  if (window.AndroidInterface && AndroidInterface.setPlayerActive) AndroidInterface.setPlayerActive(true);
   var content=$('#watchContent');
  
   content.innerHTML =
