@@ -1,1 +1,13 @@
-{"download_enabled": true}
+{
+  "download_enabled": true,
+  "max_downloads": 5,
+  "window_hours": 5,
+  "fast_tap_seconds": 3,
+  "fast_lock_minutes": 10,
+  "button_text": "Download MP3",
+  "unavailable_text": "Unavailable",
+  "wait_text": "Try again in",
+  "msg_limit": "Download limit reached. Try again later.",
+  "msg_fast": "Too many taps. Locked for 10 minutes.",
+  "msg_unavailable": "Downloads are temporarily unavailable"
+}
