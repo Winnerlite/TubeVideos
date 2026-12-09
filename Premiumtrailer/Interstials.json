@@ -1,6 +1,9 @@
 {
-    "enabled": false,
-    "ads": [
+    "enabled": false,   
+  "min_interval_seconds": 90,
+  "show_probability": 0.40,
+  "show_delay_ms": 2500,
+  "ads": [
         {
             "title": "Join Us on Telegram",
             "description": "",
