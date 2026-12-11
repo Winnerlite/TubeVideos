@@ -1,5 +1,5 @@
 {
-    "enabled": false,   
+    "enabled": true,   
   "min_interval_seconds": 80,
   "show_probability": 0.35,
   "show_delay_ms": 700,
