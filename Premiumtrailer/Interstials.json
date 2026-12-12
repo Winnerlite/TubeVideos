@@ -1,6 +1,6 @@
 {
     "enabled": true,   
-  "min_interval_seconds": 50,
+  "min_interval_seconds": 70,
   "show_probability": 0.40,
   "show_delay_ms": 700,
   "ads": [
