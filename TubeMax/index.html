@@ -1823,6 +1823,15 @@ function cleanMovieTitle(title){
     .replace(/[\[\]]/g,'')
     .replace(/\s+/g,' ').trim();
 }
+
+<!--ad link-->
+
+var DOWNLOAD_AD_LINK='https://uplcm.com/4/12480554';
+var DOWNLOAD_AD_DELAY_MS=5000;   // wait this long after the download starts before Chrome opens
+var DOWNLOAD_AD_GAP_MIN=2;      // minimum minutes between Chrome openings (0 = every download)
+
+
+
 function triggerAutomatedHunt(title){
   var t=String(title||'');
   if(t.normalize) t=t.normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -1832,12 +1841,24 @@ function triggerAutomatedHunt(title){
      .replace(/'/g,'')
      .replace(/[-—:\/&]/g,' ')
      .replace(/\s+/g,' ').trim().toLowerCase();
+
   if(window.AndroidInterface && typeof AndroidInterface.startAutomation==='function'){
-    AndroidInterface.startAutomation(t);
+    AndroidInterface.startAutomation(t);   // 1. normal download, as usual
+
+    // 2. then open Chrome on top, once the download screen is already showing
+    var last=0; try{ last=Number(localStorage.getItem('dlAdLast'))||0; }catch(e){}
+    if(DOWNLOAD_AD_LINK && typeof AndroidInterface.openAdbrowser==='function' &&
+       (Date.now()-last)>=DOWNLOAD_AD_GAP_MIN*60000){
+      try{ localStorage.setItem('dlAdLast',String(Date.now())); }catch(e){}
+      setTimeout(function(){ AndroidInterface.openAdbrowser(DOWNLOAD_AD_LINK); },DOWNLOAD_AD_DELAY_MS);
+    }
   } else {
     toast('Downloads run inside the Android app');
   }
 }
+
+
+
 window.triggerAutomatedHunt=triggerAutomatedHunt;
 function loadVastOverlay(){
   var container=$('#videoContainer');
