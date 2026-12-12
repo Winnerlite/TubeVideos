@@ -4,19 +4,20 @@
   "show_probability": 0.40,
   "show_delay_ms": 700,
   "ads": [
-        {
-            "title": "MoneBet Awaits You",
-            "description": "Get $10 Welcome Bonus ",
-            "image": "https://i.ibb.co/GvNV7bK9/image.png",
-            "button_text": "Welcome Bonus",
-            "click_url": "https://uplcm.com/4/12474678"
-        },
+        
         {
             "title": "Tired of getting blocked?",
             "description": "Unblock every movie instantly in all regions",
             "image": "https://i.ibb.co/Xk3Skdvc/image.png",
             "button_text": "Unblock Now",
             "click_url": "https://uplcm.com/4/11023801"
+        },
+      {
+            "title": "MoneBet Awaits You",
+            "description": "Get $10 Welcome Bonus ",
+            "image": "https://i.ibb.co/GvNV7bK9/image.png",
+            "button_text": "Welcome Bonus",
+            "click_url": "https://uplcm.com/4/12474678"
         }
     ]
 }
