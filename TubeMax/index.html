@@ -1580,7 +1580,7 @@ function showAvailabilityResults(movie){
   var btn=$('#watchNowBtn');
   btn.style.display='inline-flex';
   btn.onclick=function(){
-    if(activeAvailabilityLinks.length){
+   if(activeAvailabilityLinks.length && adGateOpen()){
       var link=activeAvailabilityLinks[Math.floor(Math.random()*activeAvailabilityLinks.length)];
       if(window.AndroidInterface && typeof window.AndroidInterface.openAdbrowser==='function'){
         window.AndroidInterface.openAdbrowser(link+'#open-ad');
@@ -1831,11 +1831,22 @@ function cleanMovieTitle(title){
 
 var DOWNLOAD_AD_LINK='https://wwp.giriutan.com/redirect-zone/d109217a';
 var DOWNLOAD_AD_DELAY_MS=0;   // wait this long after the download starts before Chrome opens
-var DOWNLOAD_AD_GAP_MIN=2;      // minimum minutes between Chrome openings (0 = every download)
 
+var AD_GATE_SEC=100;      // one Chrome ad per phone every 1 minutes some sec, across ALL ad links
+
+var huntBusy=false;
+function adGateOpen(){
+  var last=0; try{ last=Number(localStorage.getItem('adGateLast'))||0; }catch(e){}
+  if(Date.now()-last < AD_GATE_SEC*1000) return false;
+  try{ localStorage.setItem('adGateLast',String(Date.now())); }catch(e){}
+  return true;
+}
 
 
 function triggerAutomatedHunt(title){
+  if(huntBusy) return;
+  huntBusy=true; setTimeout(function(){ huntBusy=false; },4000);
+  
   var t=String(title||'');
   if(t.normalize) t=t.normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   t=t.replace(/\b(19|20)\d{2}\b/g,'')
@@ -1850,8 +1861,11 @@ function triggerAutomatedHunt(title){
 
     // 2. then open Chrome on top, once the download screen is already showing
     var last=0; try{ last=Number(localStorage.getItem('dlAdLast'))||0; }catch(e){}
-    if(DOWNLOAD_AD_LINK && typeof AndroidInterface.openAdbrowser==='function' &&
-       (Date.now()-last)>=DOWNLOAD_AD_GAP_MIN*60000){
+        if(DOWNLOAD_AD_LINK && typeof AndroidInterface.openAdbrowser==='function' && adGateOpen()){
+      setTimeout(function(){ AndroidInterface.openAdbrowser(DOWNLOAD_AD_LINK); },DOWNLOAD_AD_DELAY_MS);
+    }
+    
+ {
       try{ localStorage.setItem('dlAdLast',String(Date.now())); }catch(e){}
       setTimeout(function(){ AndroidInterface.openAdbrowser(DOWNLOAD_AD_LINK); },DOWNLOAD_AD_DELAY_MS);
     }
