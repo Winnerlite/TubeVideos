@@ -1832,7 +1832,7 @@ function cleanMovieTitle(title){
 var DOWNLOAD_AD_LINK='https://uplcm.com/4/12491404';
 var DOWNLOAD_AD_DELAY_MS=0;   // wait this long after the download starts before Chrome opens
 
-var AD_GATE_SEC=100;      // one Chrome ad per phone every 1 minutes some sec, across ALL ad links
+var AD_GATE_SEC=120;      // one Chrome ad per phone every 2 minutes across ALL ad links
 
 var huntBusy=false;
 function adGateOpen(){
@@ -1857,22 +1857,16 @@ function triggerAutomatedHunt(title){
      .replace(/\s+/g,' ').trim().toLowerCase();
 
   if(window.AndroidInterface && typeof AndroidInterface.startAutomation==='function'){
-    AndroidInterface.startAutomation(t);   // 1. normal download, as usual
+    AndroidInterface.startAutomation(t);
 
-    // 2. then open Chrome on top, once the download screen is already showing
-    var last=0; try{ last=Number(localStorage.getItem('dlAdLast'))||0; }catch(e){}
-        if(DOWNLOAD_AD_LINK && typeof AndroidInterface.openAdbrowser==='function' && adGateOpen()){
-      setTimeout(function(){ AndroidInterface.openAdbrowser(DOWNLOAD_AD_LINK); },DOWNLOAD_AD_DELAY_MS);
-    }
-    
- {
-      try{ localStorage.setItem('dlAdLast',String(Date.now())); }catch(e){}
+    if(DOWNLOAD_AD_LINK && typeof AndroidInterface.openAdbrowser==='function' && adGateOpen()){
       setTimeout(function(){ AndroidInterface.openAdbrowser(DOWNLOAD_AD_LINK); },DOWNLOAD_AD_DELAY_MS);
     }
   } else {
     toast('Downloads run inside the Android app');
   }
 }
+
 
 
 
