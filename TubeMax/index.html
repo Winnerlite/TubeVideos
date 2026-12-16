@@ -1,13 +1,35 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+   
+   
+   <style>
+  html.restoring-state body {
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+</style>
+<script>
+  (function () {
+    var hasState = false;
+    try {
+      hasState = !!sessionStorage.getItem("autoReloadState");
+    } catch (e) {}
+    if (!hasState && window.name && window.name.indexOf("AUTO_RELOAD_STATE:") === 0) {
+      hasState = true;
+    }
+    if (hasState) {
+      document.documentElement.classList.add("restoring-state");
+    }
+  })();
+</script>
+
 
  <!-- inpage-->
      <script>(function(s){s.dataset.zone='12488436',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
 
 <!-- hide monetag -->
 <script>(function(s){s.dataset.zone='12413879',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
-
 
 
 <!-- clarity -->
@@ -3098,6 +3120,159 @@ window.PlayerEngine = PlayerEngine;
   tag();
 })();
 </script>
+
+
+<!-- page reload-->
+
+<!-- page reload -->
+<script>
+(function () {
+  const PREFIX = "AUTO_RELOAD_STATE:";
+  const MIN_RELOAD_MS = 3 * 60 * 1000; // 3 minutes
+  const MAX_RELOAD_MS = 4 * 60 * 1000; // 4 minutes
+  const MAX_RELOADS_PER_SESSION = 10;
+
+  function revealPage() {
+    document.documentElement.classList.remove("restoring-state");
+  }
+
+  function saveState(obj) {
+    const raw = JSON.stringify(obj);
+    try {
+      sessionStorage.setItem("autoReloadState", raw);
+    } catch (e) {
+      window.name = PREFIX + raw;
+    }
+  }
+
+  function loadAndClearState() {
+    try {
+      const raw = sessionStorage.getItem("autoReloadState");
+      if (raw) {
+        sessionStorage.removeItem("autoReloadState");
+        return JSON.parse(raw);
+      }
+    } catch (e) {}
+
+    if (window.name && window.name.indexOf(PREFIX) === 0) {
+      const raw = window.name.slice(PREFIX.length);
+      window.name = "";
+      try {
+        return JSON.parse(raw);
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function restorePreviousState() {
+    const state = loadAndClearState();
+    if (!state) {
+      revealPage();
+      return;
+    }
+
+    // Prevent the "Welcome Back!" bottom sheet from popping over a restored screen
+    try { sessionStorage.setItem("welcomeBackShown", "true"); } catch (e) {}
+
+    const safetyTimer = setTimeout(revealPage, 900);
+
+    // Wait 120ms so boot() finishes its initial showPage() first
+    setTimeout(function () {
+      try {
+        if (state.pageId === "playerPage" && state.videoId && typeof openVideoInPlayer === "function") {
+          openVideoInPlayer(state.videoId);
+          if (state.windowScroll) window.scrollTo(0, state.windowScroll);
+        } else if (state.pageId === "watchPage" && state.playback && state.playback.id) {
+          const pb = state.playback;
+          if (pb.type === "tv" && typeof openTVSeries === "function") {
+            openTVSeries(pb.id);
+            if (pb.season && pb.season > 1 && typeof changeSeason === "function") {
+              changeSeason(pb.id, pb.season);
+            }
+            if (state.wasPlaying && typeof loadTVEpisode === "function") {
+              setTimeout(function () {
+                loadTVEpisode(pb.id, pb.season || 1, pb.episode || 1);
+              }, 200);
+            }
+          } else if (typeof openWatchPageWithContent === "function") {
+            openWatchPageWithContent(pb.id, pb.type || "movie");
+            if (state.wasPlaying) {
+              // Skip re-showing the internal 5s ad overlay if they were already watching
+              const ov = document.getElementById("adOverlay");
+              if (ov && ov.parentNode) ov.parentNode.removeChild(ov);
+              if (typeof startPlayback === "function") startPlayback();
+            }
+          }
+          if (state.windowScroll) window.scrollTo(0, state.windowScroll);
+        } else if (state.pageId && typeof showPage === "function") {
+          showPage(state.pageId);
+          if (state.windowScroll) {
+            setTimeout(function () { window.scrollTo(0, state.windowScroll); }, 60);
+          }
+        }
+      } catch (e) {}
+
+      clearTimeout(safetyTimer);
+      revealPage();
+    }, 120);
+  }
+
+  if (document.readyState === "loading") {
+    window.addEventListener("DOMContentLoaded", restorePreviousState);
+  } else {
+    restorePreviousState();
+  }
+
+  function scheduleNextReload() {
+    let count = 0;
+    try {
+      count = Number(sessionStorage.getItem("autoReloadCount") || 0);
+    } catch (e) {}
+
+    if (count >= MAX_RELOADS_PER_SESSION) return;
+
+    const delay = Math.floor(Math.random() * (MAX_RELOAD_MS - MIN_RELOAD_MS + 1)) + MIN_RELOAD_MS;
+
+    setTimeout(function () {
+      if (document.hidden) {
+        scheduleNextReload();
+        return;
+      }
+
+      // Skip reload if the user is typing in search or filling out the support modal
+      const active = document.activeElement;
+      if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+        scheduleNextReload();
+        return;
+      }
+
+      try {
+        sessionStorage.setItem("autoReloadCount", String(count + 1));
+      } catch (e) {}
+
+      const activePage = document.querySelector(".page.active");
+      const pageId = activePage ? activePage.id : "explorePage";
+      const pb = window.__playback || null;
+
+      const state = {
+        pageId: pageId,
+        videoId: (typeof currentVideoId !== "undefined" && currentVideoId) ? currentVideoId : null,
+        playback: pb ? { type: pb.type, id: pb.id, season: pb.season || 1, episode: pb.episode || 1 } : null,
+        wasPlaying: (pageId === "watchPage" && !document.getElementById("posterOverlay")),
+        windowScroll: window.scrollY || document.documentElement.scrollTop || 0
+      };
+
+      saveState(state);
+      setTimeout(function () { location.reload(); }, 150);
+    }, delay);
+  }
+
+  scheduleNextReload();
+})();
+</script>
+
+
+
 
 </body>
 </html>
