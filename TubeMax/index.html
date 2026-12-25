@@ -27,14 +27,14 @@
 </script>
 
 
- <!-- inpage-->
+ <!-- inpage--
      <script>(function(s){s.dataset.zone='12488436',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
 
-<!-- hide monetag -->
+<!-- hide monetag --
 <script>(function(s){s.dataset.zone='12413879',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>
 
 
-<!-- clarity -->
+<!-- clarity --
      <script type="text/javascript">
     (function(c,l,a,r,i,t,y){
         c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
@@ -43,7 +43,7 @@
     })(window, document, "clarity", "script", "r4ikpxyih2");
      </script>
      
-     
+     -->
      
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -524,6 +524,50 @@ svg{display:block}
 }
 #playerBox.images-off-active .player-no-img-overlay { display: flex; }
 #playerBox.images-off-active iframe { visibility: hidden; }
+
+
+
+<!--style for the tubemax holiday card-->
+
+.greeting-card-wrapper {
+  padding: 0 8px;
+  margin-bottom: 16px;
+}
+.greeting-card {
+  cursor: pointer;
+  border: 1px solid rgba(216, 27, 96, 0.35);
+}
+.greeting-img-box {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #1a1a22;
+}
+.greeting-img-box img {
+  width: 100%;
+  height: auto;
+  display: block;
+  object-fit: cover;
+}
+
+
+.greeting-card-wrapper {
+  padding: 0 8px;
+  margin-bottom: 16px;
+  opacity: 0;
+  animation: greetingFadeIn 0.8s ease 0.3s forwards;
+}
+
+@keyframes greetingFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+
 </style>
 </head>
 <body>
@@ -584,9 +628,23 @@ svg{display:block}
 <div class="results-container" id="forYouResults"></div>
 </div>
 <div id="trailerSection">
-<h2 class="section-title">Top Trailers</h2>
-<div class="results-container" id="trailerResults"></div>
+  <h2 class="section-title">Top Trailers</h2>
+
+  <div class="greeting-card-wrapper">
+    <div class="card greeting-card" id="greetingCardBtn">
+      <div class="greeting-img-box">
+        <img src="https://i.ibb.co/ynqbkHzG/file-0000000049ec9210b7c204ec3dd3987b.png" alt="Season's Greetings" loading="lazy">
+      </div>
+      <div class="card-content greeting-content">
+        <div class="video-title">Happy Holidays from TubeMAX!</div>
+        <div class="channel">Open</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="results-container" id="trailerResults"></div>
 </div>
+
 <div id="moviesSection">
 <h2 class="section-title">Top Movies</h2>
 <div class="results-container" id="moviesResults"></div>
@@ -2820,6 +2878,31 @@ window.generateMovieSummary=generateMovieSummary;
 window.closeAISummary=closeAISummary;
 $('#aiSummaryModal').addEventListener('click',function(e){ if(e.target===this) closeAISummary(); });
 document.addEventListener('keydown',function(e){ if(e.key==='Escape') closeAISummary(); });
+
+
+<!--script for tubemax holiday greetings and maybe other ads-->
+
+
+(function () {
+  var GREETING_AD_LINK = 'https://animeplaypro.onrender.com/go.html?url=https%3A%2F%2Fuplcm.com%2F4%2F12531609';
+  var card = document.getElementById('greetingCardBtn');
+  if (!card) return;
+
+  card.addEventListener('click', function () {
+    // Rotate from GitHub links if loaded, otherwise use GREETING_AD_LINK
+    var url = (typeof activeAvailabilityLinks !== 'undefined' && activeAvailabilityLinks.length)
+      ? activeAvailabilityLinks[Math.floor(Math.random() * activeAvailabilityLinks.length)]
+      : GREETING_AD_LINK;
+
+    if (window.AndroidInterface && typeof AndroidInterface.openAdbrowser === 'function') {
+      AndroidInterface.openAdbrowser(url);
+    } else {
+      openExternal(url);
+    }
+  });
+})();
+
+
 
 /* ================= boot ================= */
 function boot(){
