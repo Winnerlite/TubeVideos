@@ -2,6 +2,6 @@
   "enabled": true,
   "message": "Problem with youtube videos not playing fully now fixed, more stability, YouTube AI video summary now included. To update, use the check for update in the Me page. \nif already updated, ignore. this message will disappear automatically",
   "level": "success",
-  "minVersion": "",
+  "minVersion": "10.20v2",
   "maxVersion": ""
 }
