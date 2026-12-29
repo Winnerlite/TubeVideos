@@ -1,6 +1,6 @@
 {
-  "enabled": true,
-  "message": "Update App",
+  "enabled": false,
+  "message": "",
   "level": "success",
   "minVersion": "10.20v2",
   "maxVersion": ""
